@@ -1,0 +1,8 @@
+TYPE EXCEPTION :
+STRUCT
+    nCode : DINT;
+    sMessage : STRING[80];
+    sPouName : STRING[64];
+    nLine : UDINT;
+END_STRUCT
+END_TYPE

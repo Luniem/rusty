@@ -56,9 +56,16 @@ fn every_declaration_file_declares_the_builtin_it_is_named_after() {
     files.sort();
 
     let unit = builtins::parse_built_ins(IdProvider::default());
-    let mut declared = unit.pous.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    let functions = unit.pous.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+    let types = unit
+        .user_types
+        .iter()
+        .filter_map(|it| it.data_type.get_name())
+        .filter(|it| !it.starts_with("__"))
+        .map(str::to_string);
+    let mut declared = functions.iter().cloned().chain(types).collect::<Vec<_>>();
     declared.sort();
 
     assert_eq!(files, declared);
-    assert!(files.iter().all(|it| builtins::get_builtin(it).is_some()));
+    assert!(functions.iter().all(|it| builtins::get_builtin(it).is_some()));
 }

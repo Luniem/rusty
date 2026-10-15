@@ -1,4 +1,4 @@
-use plc_ast::ast::PouType;
+use plc_ast::ast::{LinkageType, PouType};
 use plc_diagnostics::diagnostics::Diagnostic;
 use plc_source::source_location::SourceLocation;
 use rustc_hash::FxHashMap;
@@ -113,10 +113,16 @@ impl GlobalValidator {
 
     ///validates uniqueness of datatypes (types + functionblocks + classes)
     fn validate_unique_datatypes(&mut self, index: &Index) {
+        // A built-in declaration has no source the user can see
+        let builtin_location = SourceLocation::internal();
         let all_declared_types = index.get_types().values().filter_map(|dt| {
             let name = dt.get_name();
+            let location = match dt.linkage {
+                LinkageType::BuiltIn => &builtin_location,
+                _ => &dt.location,
+            };
             if !index.get_type_information_or_void(name).is_generic(index) {
-                Some((name, &dt.location))
+                Some((name, location))
             } else {
                 None
             }

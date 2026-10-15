@@ -536,6 +536,7 @@ impl<'ink> DebugBuilder<'ink> {
         name: &str,
         members: &[VariableIndexEntry],
         location: &SourceLocation,
+        linkage: LinkageType,
         index: &Index,
         types_index: &LlvmTypedIndex,
     ) -> Result<(), Diagnostic> {
@@ -595,7 +596,7 @@ impl<'ink> DebugBuilder<'ink> {
                             file.as_debug_info_scope(),
                             member_name,
                             member_file,
-                            member.source_location.get_debug_line() as u32,
+                            debug_line(&member.source_location, linkage),
                             size_bits,
                             align_bits,
                             offset_bits,
@@ -614,7 +615,7 @@ impl<'ink> DebugBuilder<'ink> {
             file.as_debug_info_scope(),
             name,
             file,
-            location.get_debug_line() as u32,
+            debug_line(location, linkage),
             llvm_size,
             struct_align_bits,
             DIFlags::PUBLIC,
@@ -1167,9 +1168,14 @@ impl<'ink> Debug<'ink> for DebugBuilder<'ink> {
         log::trace!("Creating debug info for type {name} with size {size} and info {type_info:?}");
 
         let result = match type_info {
-            DataTypeInformation::Struct { members, .. } => {
-                self.create_struct_type(name, members.as_slice(), location, index, types_index)
-            }
+            DataTypeInformation::Struct { members, .. } => self.create_struct_type(
+                name,
+                members.as_slice(),
+                location,
+                datatype.linkage,
+                index,
+                types_index,
+            ),
             DataTypeInformation::Array { name, inner_type_name, dimensions, .. } => {
                 self.create_array_type(name, inner_type_name, dimensions, size, index, types_index)
             }
@@ -1437,6 +1443,15 @@ impl<'ink> Debug<'ink> for DebugBuilder<'ink> {
         }
 
         self.debug_info.finalize();
+    }
+}
+
+/// The line of a declaration; 0 (no line) for one the compiler provides, since its lines
+/// do not point into any of the user's files.
+fn debug_line(location: &SourceLocation, linkage: LinkageType) -> u32 {
+    match linkage {
+        LinkageType::BuiltIn => 0,
+        _ => location.get_debug_line() as u32,
     }
 }
 

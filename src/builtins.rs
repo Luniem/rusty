@@ -1512,7 +1512,9 @@ impl BuiltIn {
 }
 
 pub fn parse_built_ins(id_provider: IdProvider) -> CompilationUnit {
-    let src = BUILTIN.values().map(|it| it.decl).collect::<Vec<&str>>().join(" ");
+    let mut decls = BUILTIN.values().map(|it| it.decl).collect::<Vec<&str>>();
+    decls.push(include_str!("builtins/EXCEPTION.pli"));
+    let src = decls.join(" ");
     let mut unit = parser::parse(
         lexer::lex_with_ids(&src, id_provider.clone(), SourceLocationFactory::internal(&src)),
         LinkageType::BuiltIn,

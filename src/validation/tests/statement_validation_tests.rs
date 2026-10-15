@@ -3764,3 +3764,53 @@ fn statements_in_all_parts_of_a_try_statement_are_validated() {
       │                       ^ Could not resolve reference to e
     ");
 }
+
+#[test]
+fn members_of_the_builtin_exception_type_resolve() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+        VAR
+            ex : EXCEPTION;
+            code : DINT;
+        END_VAR
+            ex.nCode := 1;
+            ex.sMessage := 'message';
+            ex.sPouName := 'main';
+            ex.nLine := 4;
+            code := ex.nUnknown;
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E048]: Could not resolve reference to nUnknown
+       ┌─ <internal>:11:24
+       │
+    11 │             code := ex.nUnknown;
+       │                        ^^^^^^^^ Could not resolve reference to nUnknown
+    ");
+}
+
+#[test]
+fn a_user_type_cannot_be_named_exception() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E004]: EXCEPTION can not be used as a name because it is a built-in datatype
+      ┌─ <internal>:2:14
+      │
+    2 │         TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+      │              ^^^^^^^^^ EXCEPTION can not be used as a name because it is a built-in datatype
+
+    error[E004]: EXCEPTION: Ambiguous datatype.
+      ┌─ <internal>:2:14
+      │
+    2 │         TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+      │              ^^^^^^^^^ EXCEPTION: Ambiguous datatype.
+    ");
+}
