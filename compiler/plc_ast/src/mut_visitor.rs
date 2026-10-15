@@ -10,7 +10,7 @@ use crate::ast::{
     UnaryExpression, UserTypeDeclaration, Variable, VariableBlock,
 };
 use crate::control_statements::{
-    AstControlStatement, ConditionalBlock, ForLoopStatement, LoopStatement, ReturnStatement,
+    AstControlStatement, ConditionalBlock, ForLoopStatement, LoopStatement, ReturnStatement, ThrowStatement,
 };
 use crate::literals::AstLiteral;
 use crate::try_from_mut;
@@ -234,6 +234,11 @@ pub trait AstVisitorMut: Sized {
         stmt.walk(self)
     }
 
+    fn visit_throw_statement(&mut self, node: &mut AstNode) {
+        let stmt = try_from_mut!(node, ThrowStatement).expect("ThrowStatement");
+        stmt.walk(self)
+    }
+
     fn visit_jump_statement(&mut self, node: &mut AstNode) {
         let stmt = try_from_mut!(node, JumpStatement).expect("CallStatement");
         stmt.walk(self)
@@ -402,6 +407,16 @@ impl WalkerMut for AstControlStatement {
                 stmt.case_blocks.walk(visitor);
                 visitor.visit_statement_list(&mut stmt.else_block);
             }
+            AstControlStatement::Try(stmt) => {
+                visitor.visit_statement_list(&mut stmt.body);
+                if let Some(catch_block) = &mut stmt.catch_block {
+                    visit_all_nodes_mut!(visitor, &mut catch_block.variable);
+                    visitor.visit_statement_list(&mut catch_block.body);
+                }
+                if let Some(finally_block) = &mut stmt.finally_block {
+                    visitor.visit_statement_list(finally_block);
+                }
+            }
         }
     }
 }
@@ -412,6 +427,15 @@ impl WalkerMut for ReturnStatement {
         V: AstVisitorMut,
     {
         visit_all_nodes_mut!(visitor, &mut self.condition);
+    }
+}
+
+impl WalkerMut for ThrowStatement {
+    fn walk<V>(&mut self, visitor: &mut V)
+    where
+        V: AstVisitorMut,
+    {
+        visit_all_nodes_mut!(visitor, &mut self.exception);
     }
 }
 
@@ -483,6 +507,7 @@ impl WalkerMut for AstNode {
             AstStatement::ExitStatement(_) => visitor.visit_exit_statement(self),
             AstStatement::ContinueStatement(_) => visitor.visit_continue_statement(self),
             AstStatement::ReturnStatement(_) => visitor.visit_return_statement(self),
+            AstStatement::ThrowStatement(_) => visitor.visit_throw_statement(self),
             AstStatement::JumpStatement(_) => visitor.visit_jump_statement(self),
             AstStatement::LabelStatement(_) => visitor.visit_label_statement(self),
             AstStatement::AllocationStatement(_) => visitor.visit_allocation(self),

@@ -573,3 +573,219 @@ fn call_stmnt_location_test() {
         assert_eq!(source[parameters_location.to_range().unwrap()].to_string(), "a:=3, b:=4");
     }
 }
+
+#[test]
+fn try_catch_finally_statement() {
+    let src = "
+        PROGRAM exp
+        TRY
+            x;
+        CATCH (ex)
+            y;
+        FINALLY
+            z;
+        END_TRY
+        END_PROGRAM
+        ";
+    let (result, diagnostics) = parse(src);
+    assert_eq!(diagnostics, vec![]);
+
+    let statement = &result.implementations[0].statements[0];
+    assert_debug_snapshot!(statement, @r#"
+    TryStatement {
+        body: [
+            ReferenceExpr {
+                kind: Member(
+                    Identifier {
+                        name: "x",
+                    },
+                ),
+                base: None,
+            },
+        ],
+        catch_block: Some(
+            CatchBlock {
+                variable: Some(
+                    ReferenceExpr {
+                        kind: Member(
+                            Identifier {
+                                name: "ex",
+                            },
+                        ),
+                        base: None,
+                    },
+                ),
+                body: [
+                    ReferenceExpr {
+                        kind: Member(
+                            Identifier {
+                                name: "y",
+                            },
+                        ),
+                        base: None,
+                    },
+                ],
+            },
+        ),
+        finally_block: Some(
+            [
+                ReferenceExpr {
+                    kind: Member(
+                        Identifier {
+                            name: "z",
+                        },
+                    ),
+                    base: None,
+                },
+            ],
+        ),
+    }
+    "#);
+}
+
+#[test]
+fn try_with_empty_catch_and_no_variable() {
+    let src = "
+        PROGRAM exp
+        TRY
+            x;
+        CATCH
+        END_TRY
+        END_PROGRAM
+        ";
+    let (result, diagnostics) = parse(src);
+    assert_eq!(diagnostics, vec![]);
+
+    let statement = &result.implementations[0].statements[0];
+    assert_debug_snapshot!(statement, @r#"
+    TryStatement {
+        body: [
+            ReferenceExpr {
+                kind: Member(
+                    Identifier {
+                        name: "x",
+                    },
+                ),
+                base: None,
+            },
+        ],
+        catch_block: Some(
+            CatchBlock {
+                variable: None,
+                body: [],
+            },
+        ),
+        finally_block: None,
+    }
+    "#);
+}
+
+#[test]
+fn try_finally_without_catch() {
+    let src = "
+        PROGRAM exp
+        TRY
+            x;
+        FINALLY
+            z;
+        END_TRY
+        END_PROGRAM
+        ";
+    let (result, diagnostics) = parse(src);
+    assert_eq!(diagnostics, vec![]);
+
+    let statement = &result.implementations[0].statements[0];
+    assert_debug_snapshot!(statement, @r#"
+    TryStatement {
+        body: [
+            ReferenceExpr {
+                kind: Member(
+                    Identifier {
+                        name: "x",
+                    },
+                ),
+                base: None,
+            },
+        ],
+        catch_block: None,
+        finally_block: Some(
+            [
+                ReferenceExpr {
+                    kind: Member(
+                        Identifier {
+                            name: "z",
+                        },
+                    ),
+                    base: None,
+                },
+            ],
+        ),
+    }
+    "#);
+}
+
+#[test]
+fn throw_with_and_without_exception() {
+    let src = "
+        PROGRAM exp
+        THROW ex;
+        THROW;
+        END_PROGRAM
+        ";
+    let (result, diagnostics) = parse(src);
+    assert_eq!(diagnostics, vec![]);
+
+    let statements = &result.implementations[0].statements;
+    assert_debug_snapshot!(statements, @r#"
+    [
+        ThrowStatement {
+            exception: Some(
+                ReferenceExpr {
+                    kind: Member(
+                        Identifier {
+                            name: "ex",
+                        },
+                    ),
+                    base: None,
+                },
+            ),
+        },
+        ThrowStatement {
+            exception: None,
+        },
+    ]
+    "#);
+}
+
+#[test]
+fn try_and_throw_locations() {
+    let source = "
+    PROGRAM prg
+    TRY
+        THROW ex;
+    CATCH (ex)
+        THROW;
+    END_TRY
+    END_PROGRAM";
+    let parse_result = parse(source).0;
+    let unit = &parse_result.implementations[0];
+
+    let statement = &unit.statements[0];
+    assert_eq!(
+        &source[statement.get_location().to_range().unwrap()],
+        "TRY
+        THROW ex;
+    CATCH (ex)
+        THROW;
+    END_TRY"
+    );
+
+    let AstStatement::ControlStatement(AstControlStatement::Try(stmt)) = statement.get_stmt() else {
+        panic!("expected a TRY statement, found {statement:?}");
+    };
+    assert_eq!(&source[stmt.body[0].get_location().to_range().unwrap()], "THROW ex");
+
+    let catch_block = stmt.catch_block.as_ref().unwrap();
+    assert_eq!(&source[catch_block.variable.as_ref().unwrap().get_location().to_range().unwrap()], "ex");
+    assert_eq!(&source[catch_block.body[0].get_location().to_range().unwrap()], "THROW");
+}

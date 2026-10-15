@@ -3721,3 +3721,46 @@ fn or_else_with_bool_operands_is_ok() {
 
     assert_snapshot!(diagnostics, @"");
 }
+
+#[test]
+fn statements_in_all_parts_of_a_try_statement_are_validated() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+            TRY
+                a := 1;
+            CATCH (b)
+                c := 2;
+            FINALLY
+                THROW e;
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E048]: Could not resolve reference to a
+      ┌─ <internal>:4:17
+      │
+    4 │                 a := 1;
+      │                 ^ Could not resolve reference to a
+
+    error[E048]: Could not resolve reference to b
+      ┌─ <internal>:5:20
+      │
+    5 │             CATCH (b)
+      │                    ^ Could not resolve reference to b
+
+    error[E048]: Could not resolve reference to c
+      ┌─ <internal>:6:17
+      │
+    6 │                 c := 2;
+      │                 ^ Could not resolve reference to c
+
+    error[E048]: Could not resolve reference to e
+      ┌─ <internal>:8:23
+      │
+    8 │                 THROW e;
+      │                       ^ Could not resolve reference to e
+    ");
+}

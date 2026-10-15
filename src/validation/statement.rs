@@ -9,7 +9,7 @@ use plc_ast::{
         CallStatement, DirectAccess, DirectAccessType, JumpStatement, Operator, ReferenceAccess,
         ReferenceExpr, TypeNature, UnaryExpression,
     },
-    control_statements::{AstControlStatement, ConditionalBlock},
+    control_statements::{AstControlStatement, ConditionalBlock, ThrowStatement},
     literals::{Array, AstLiteral, StringValue},
 };
 use plc_diagnostics::diagnostics::Diagnostic;
@@ -201,6 +201,9 @@ pub fn visit_statement<T: AnnotationMap>(
         // AstStatement::ContinueStatement { location, id } => (),
         // AstStatement::ReturnStatement { location, id } => (),
         // AstStatement::LiteralNull { location, id } => (),
+        AstStatement::ThrowStatement(ThrowStatement { exception: Some(exception) }) => {
+            visit_statement(validator, exception, context)
+        }
         AstStatement::ParenExpression(expr) => visit_statement(validator, expr, context),
         AstStatement::Super(_) => {
             if context.is_cast {
@@ -576,6 +579,18 @@ fn validate_control_statement<T: AnnotationMap>(
         }
         AstControlStatement::Case(stmt) => {
             validate_case_statement(validator, &stmt.selector, &stmt.case_blocks, &stmt.else_block, context);
+        }
+        AstControlStatement::Try(stmt) => {
+            stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
+            if let Some(catch_block) = &stmt.catch_block {
+                if let Some(variable) = &catch_block.variable {
+                    visit_statement(validator, variable, context);
+                }
+                catch_block.body.iter().for_each(|s| visit_statement(validator, s, context));
+            }
+            if let Some(finally_block) = &stmt.finally_block {
+                finally_block.iter().for_each(|s| visit_statement(validator, s, context));
+            }
         }
     }
 }

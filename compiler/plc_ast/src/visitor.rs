@@ -9,7 +9,7 @@ use crate::ast::{
     UserTypeDeclaration, Variable, VariableBlock,
 };
 use crate::control_statements::{
-    AstControlStatement, ConditionalBlock, ForLoopStatement, LoopStatement, ReturnStatement,
+    AstControlStatement, ConditionalBlock, ForLoopStatement, LoopStatement, ReturnStatement, ThrowStatement,
 };
 use crate::literals::AstLiteral;
 
@@ -444,6 +444,15 @@ pub trait AstVisitor: Sized {
         stmt.walk(self)
     }
 
+    /// Visits a `ThrowStatement` node.
+    /// Make sure to call `walk` on the `ThrowStatement` node to visit its children.
+    /// # Arguments
+    /// * `stmt` - The unwraped, typed `ThrowStatement` node to visit.
+    /// * `node` - The wrapped `AstNode` node to visit. Offers access to location information and AstId
+    fn visit_throw_statement(&mut self, stmt: &ThrowStatement, _node: &AstNode) {
+        stmt.walk(self)
+    }
+
     /// Visits a `JumpStatement` node.
     /// Make sure to call `walk` on the `JumpStatement` node to visit its children.
     /// # Arguments
@@ -615,6 +624,16 @@ impl Walker for AstControlStatement {
                 walk_conditional_blocks(visitor, &stmt.case_blocks);
                 visitor.visit_statement_list(&stmt.else_block);
             }
+            AstControlStatement::Try(stmt) => {
+                visitor.visit_statement_list(&stmt.body);
+                if let Some(catch_block) = &stmt.catch_block {
+                    visit_all_nodes!(visitor, &catch_block.variable);
+                    visitor.visit_statement_list(&catch_block.body);
+                }
+                if let Some(finally_block) = &stmt.finally_block {
+                    visitor.visit_statement_list(finally_block);
+                }
+            }
         }
     }
 }
@@ -625,6 +644,15 @@ impl Walker for ReturnStatement {
         V: AstVisitor,
     {
         visit_all_nodes!(visitor, &self.condition);
+    }
+}
+
+impl Walker for ThrowStatement {
+    fn walk<V>(&self, visitor: &mut V)
+    where
+        V: AstVisitor,
+    {
+        visit_all_nodes!(visitor, &self.exception);
     }
 }
 
@@ -667,6 +695,7 @@ impl Walker for AstNode {
             AstStatement::ExitStatement(_stmt) => visitor.visit_exit_statement(node),
             AstStatement::ContinueStatement(_stmt) => visitor.visit_continue_statement(node),
             AstStatement::ReturnStatement(stmt) => visitor.visit_return_statement(stmt, node),
+            AstStatement::ThrowStatement(stmt) => visitor.visit_throw_statement(stmt, node),
             AstStatement::JumpStatement(stmt) => visitor.visit_jump_statement(stmt, node),
             AstStatement::LabelStatement(stmt) => visitor.visit_label_statement(stmt, node),
             AstStatement::AllocationStatement(stmt) => visitor.visit_allocation(stmt, node),

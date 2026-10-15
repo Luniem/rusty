@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     control_statements::{
         AstControlStatement, CaseStatement, ForLoopStatement, IfStatement, LoopStatement, ReturnStatement,
+        ThrowStatement, TryStatement,
     },
     literals::{AstLiteral, StringValue},
     pre_processor,
@@ -1087,6 +1088,7 @@ pub enum AstStatement {
     #[try_into(ignore)]
     ContinueStatement(()),
     ReturnStatement(ReturnStatement),
+    ThrowStatement(ThrowStatement),
     JumpStatement(JumpStatement),
     LabelStatement(LabelStatement),
     AllocationStatement(Allocation),
@@ -1208,6 +1210,17 @@ impl Debug for AstNode {
                 .field("case_blocks", case_blocks)
                 .field("else_block", else_block)
                 .finish(),
+            AstStatement::ControlStatement(AstControlStatement::Try(TryStatement {
+                body,
+                catch_block,
+                finally_block,
+                ..
+            })) => f
+                .debug_struct("TryStatement")
+                .field("body", body)
+                .field("catch_block", catch_block)
+                .field("finally_block", finally_block)
+                .finish(),
             AstStatement::DirectAccess(DirectAccess { access, index }) => {
                 f.debug_struct("DirectAccess").field("access", access).field("index", index).finish()
             }
@@ -1228,6 +1241,9 @@ impl Debug for AstNode {
             }
             AstStatement::ReturnStatement(ReturnStatement { condition }) => {
                 f.debug_struct("ReturnStatement").field("condition", condition).finish()
+            }
+            AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+                f.debug_struct("ThrowStatement").field("exception", exception).finish()
             }
             AstStatement::ContinueStatement(..) => f.debug_struct("ContinueStatement").finish(),
             AstStatement::ExitStatement(..) => f.debug_struct("ExitStatement").finish(),
@@ -1873,6 +1889,15 @@ impl AstFactory {
         AstNode::new(AstStatement::ReturnStatement(ReturnStatement { condition }), id, location)
     }
 
+    pub fn create_throw_statement(
+        exception: Option<AstNode>,
+        location: SourceLocation,
+        id: AstId,
+    ) -> AstNode {
+        let exception = exception.map(Box::new);
+        AstNode::new(AstStatement::ThrowStatement(ThrowStatement { exception }), id, location)
+    }
+
     pub fn create_exit_statement(location: SourceLocation, id: AstId) -> AstNode {
         AstNode::new(AstStatement::ExitStatement(()), id, location)
     }
@@ -1942,6 +1967,11 @@ impl AstFactory {
     /// creates a new case-statement
     pub fn create_case_statement(stmt: CaseStatement, location: SourceLocation, id: AstId) -> AstNode {
         AstNode::new(AstStatement::ControlStatement(AstControlStatement::Case(stmt)), id, location)
+    }
+
+    /// creates a new try-statement
+    pub fn create_try_statement(stmt: TryStatement, location: SourceLocation, id: AstId) -> AstNode {
+        AstNode::new(AstStatement::ControlStatement(AstControlStatement::Try(stmt)), id, location)
     }
 
     /// creates an or-expression

@@ -1180,3 +1180,57 @@ fn bitwise_access_error_validation() {
     let (_, diagnostics) = parse_buffered(src);
     assert_snapshot!(diagnostics);
 }
+
+#[test]
+fn try_with_missing_end_try() {
+    let src = "PROGRAM My_PRG
+            TRY
+                x := 1;
+            CATCH
+                y := 2;
+        END_PROGRAM
+    ";
+    let (_, diagnostics) = parse_buffered(src);
+
+    assert_snapshot!(diagnostics, @r"
+    error[E006]: Missing expected Token [KeywordEndTry, KeywordFinally]
+      ┌─ <internal>:6:9
+      │
+    6 │         END_PROGRAM
+      │         ^^^^^^^^^^^ Missing expected Token [KeywordEndTry, KeywordFinally]
+
+    error[E007]: Unexpected token: expected KeywordEndTry but found 'END_PROGRAM'
+      ┌─ <internal>:6:9
+      │
+    6 │         END_PROGRAM
+      │         ^^^^^^^^^^^ Unexpected token: expected KeywordEndTry but found 'END_PROGRAM'
+    ");
+}
+
+#[test]
+fn if_with_missing_end_if_in_catch_recovers_at_end_try() {
+    let src = "PROGRAM My_PRG
+            TRY
+                x := 1;
+            CATCH
+                IF TRUE THEN
+                    y := 2;
+            END_TRY
+        END_PROGRAM
+    ";
+    let (_, diagnostics) = parse_buffered(src);
+
+    assert_snapshot!(diagnostics, @r"
+    error[E006]: Missing expected Token [KeywordEndIf, KeywordElseIf, KeywordElse]
+      ┌─ <internal>:7:13
+      │
+    7 │             END_TRY
+      │             ^^^^^^^ Missing expected Token [KeywordEndIf, KeywordElseIf, KeywordElse]
+
+    error[E007]: Unexpected token: expected KeywordEndIf but found 'END_TRY'
+      ┌─ <internal>:7:13
+      │
+    7 │             END_TRY
+      │             ^^^^^^^ Unexpected token: expected KeywordEndIf but found 'END_TRY'
+    ");
+}

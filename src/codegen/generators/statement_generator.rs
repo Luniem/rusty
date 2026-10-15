@@ -141,6 +141,13 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             AstStatement::RefAssignment(data, ..) => {
                 self.generate_ref_assignment(&llvm_index, &data.left, &data.right)?;
             }
+            AstStatement::ControlStatement(AstControlStatement::Try(_)) | AstStatement::ThrowStatement(_) => {
+                return Err(Diagnostic::codegen_error(
+                    "Exception handling is not supported by code generation yet",
+                    statement,
+                )
+                .into());
+            }
             AstStatement::ControlStatement(ctl_statement, ..) => {
                 self.generate_control_statement(&llvm_index, ctl_statement)?
             }
@@ -326,6 +333,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             AstControlStatement::RepeatLoop(_) | AstControlStatement::ForLoop(_) => {
                 unreachable!("desugared into while loop")
             }
+            AstControlStatement::Try(_) => unreachable!("rejected by generate_statement"),
         }
     }
 

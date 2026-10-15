@@ -16,7 +16,7 @@ use plc_ast::{
         DataTypeDeclaration, DirectAccessType, Identifier, Interface, JumpStatement, Operator, Pou, PouType,
         ReferenceAccess, ReferenceExpr, TypeNature, UserTypeDeclaration, Variable,
     },
-    control_statements::{AstControlStatement, ReturnStatement},
+    control_statements::{AstControlStatement, ReturnStatement, ThrowStatement},
     literals::{Array, AstLiteral, StringValue},
     provider::IdProvider,
     try_from,
@@ -2166,6 +2166,18 @@ impl<'i> TypeAnnotator<'i> {
                         });
                         stmt.else_block.iter().for_each(|s| self.visit_statement(ctx, s));
                     }
+                    AstControlStatement::Try(stmt) => {
+                        stmt.body.iter().for_each(|s| self.visit_statement(ctx, s));
+                        if let Some(catch_block) = &stmt.catch_block {
+                            if let Some(variable) = &catch_block.variable {
+                                self.visit_statement(ctx, variable);
+                            }
+                            catch_block.body.iter().for_each(|s| self.visit_statement(ctx, s));
+                        }
+                        if let Some(finally_block) = &stmt.finally_block {
+                            finally_block.iter().for_each(|s| self.visit_statement(ctx, s));
+                        }
+                    }
                 }
             }
 
@@ -2459,6 +2471,11 @@ impl<'i> TypeAnnotator<'i> {
             AstStatement::ReturnStatement(ReturnStatement { condition }) => {
                 if let Some(condition) = condition {
                     self.visit_statement(ctx, condition)
+                }
+            }
+            AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+                if let Some(exception) = exception {
+                    self.visit_statement(ctx, exception)
                 }
             }
             AstStatement::LabelStatement(..) => {
