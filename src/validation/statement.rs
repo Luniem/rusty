@@ -9,7 +9,7 @@ use plc_ast::{
         CallStatement, DirectAccess, DirectAccessType, JumpStatement, Operator, ReferenceAccess,
         ReferenceExpr, TypeNature, UnaryExpression,
     },
-    control_statements::{AstControlStatement, ConditionalBlock, ThrowStatement},
+    control_statements::{AstControlStatement, ConditionalBlock, ThrowStatement, TryStatement},
     literals::{Array, AstLiteral, StringValue},
 };
 use plc_diagnostics::diagnostics::Diagnostic;
@@ -24,7 +24,7 @@ use super::{
     ValidationContext, Validator, Validators,
 };
 use crate::index::ImplementationType;
-use crate::typesystem::VOID_TYPE;
+use crate::typesystem::{EXCEPTION_TYPE, VOID_TYPE};
 use crate::validation::statement::helper::{
     get_literal_int_or_const_expr_value, is_literal_or_const_expr_value_zero,
 };
@@ -201,8 +201,8 @@ pub fn visit_statement<T: AnnotationMap>(
         // AstStatement::ContinueStatement { location, id } => (),
         // AstStatement::ReturnStatement { location, id } => (),
         // AstStatement::LiteralNull { location, id } => (),
-        AstStatement::ThrowStatement(ThrowStatement { exception: Some(exception) }) => {
-            visit_statement(validator, exception, context)
+        AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+            validate_throw_statement(validator, statement, exception.as_deref(), context)
         }
         AstStatement::ParenExpression(expr) => visit_statement(validator, expr, context),
         AstStatement::Super(_) => {
@@ -580,18 +580,7 @@ fn validate_control_statement<T: AnnotationMap>(
         AstControlStatement::Case(stmt) => {
             validate_case_statement(validator, &stmt.selector, &stmt.case_blocks, &stmt.else_block, context);
         }
-        AstControlStatement::Try(stmt) => {
-            stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
-            if let Some(catch_block) = &stmt.catch_block {
-                if let Some(variable) = &catch_block.variable {
-                    visit_statement(validator, variable, context);
-                }
-                catch_block.body.iter().for_each(|s| visit_statement(validator, s, context));
-            }
-            if let Some(finally_block) = &stmt.finally_block {
-                finally_block.iter().for_each(|s| visit_statement(validator, s, context));
-            }
-        }
+        AstControlStatement::Try(stmt) => validate_try_statement(validator, stmt, context),
     }
 }
 
@@ -2811,6 +2800,109 @@ fn validate_case_statement<T: AnnotationMap>(
     });
 
     else_block.iter().for_each(|s| visit_statement(validator, s, context));
+}
+
+fn validate_try_statement<T: AnnotationMap>(
+    validator: &mut Validator,
+    stmt: &TryStatement,
+    context: &ValidationContext<T>,
+) {
+    if stmt.catch_block.is_none() && stmt.finally_block.is_none() {
+        validator.push_diagnostic(
+            Diagnostic::new("TRY requires a CATCH or a FINALLY clause")
+                .with_error_code("E167")
+                .with_location(&stmt.end_location),
+        );
+    }
+
+    stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
+
+    if let Some(catch_block) = &stmt.catch_block {
+        if let Some(variable) = &catch_block.variable {
+            visit_statement(validator, variable, context);
+            validate_catch_variable(validator, variable, context);
+        }
+        let catch_context = context.set_in_catch();
+        catch_block.body.iter().for_each(|s| visit_statement(validator, s, &catch_context));
+    }
+
+    if let Some(finally_block) = &stmt.finally_block {
+        finally_block.iter().for_each(|s| visit_statement(validator, s, context));
+    }
+}
+
+/// The caught exception is written into the catch variable, so it must be a writable variable.
+fn validate_catch_variable<T: AnnotationMap>(
+    validator: &mut Validator,
+    variable: &AstNode,
+    context: &ValidationContext<T>,
+) {
+    match context.annotations.get(variable) {
+        Some(StatementAnnotation::Variable { constant: true, qualified_name, .. }) => {
+            validator.push_diagnostic(
+                Diagnostic::new(format!("Cannot assign to CONSTANT '{qualified_name}'"))
+                    .with_error_code("E036")
+                    .with_location(variable),
+            );
+        }
+        Some(StatementAnnotation::Variable { .. }) => {}
+        Some(_) => {
+            let expression = validator.context.slice(&variable.get_location());
+            validator.push_diagnostic(
+                Diagnostic::new(format!("Expression {expression} is not assignable."))
+                    .with_error_code("E050")
+                    .with_location(variable),
+            );
+        }
+        // already reported as an unresolved reference
+        None => return,
+    }
+
+    validate_exception_type(validator, variable, context);
+}
+
+fn validate_throw_statement<T: AnnotationMap>(
+    validator: &mut Validator,
+    statement: &AstNode,
+    exception: Option<&AstNode>,
+    context: &ValidationContext<T>,
+) {
+    match exception {
+        Some(exception) => {
+            visit_statement(validator, exception, context);
+            validate_exception_type(validator, exception, context);
+        }
+        None if !context.is_in_catch() => {
+            validator.push_diagnostic(
+                Diagnostic::new("THROW without an exception is only allowed in a CATCH clause")
+                    .with_error_code("E168")
+                    .with_location(statement),
+            );
+        }
+        None => {}
+    }
+}
+
+fn validate_exception_type<T: AnnotationMap>(
+    validator: &mut Validator,
+    node: &AstNode,
+    context: &ValidationContext<T>,
+) {
+    let Some(data_type) = context.annotations.get_type(node, context.index) else {
+        return;
+    };
+
+    let effective_type = context.index.get_effective_type_or_void_by_name(data_type.get_name());
+    if effective_type.get_name() != EXCEPTION_TYPE {
+        validator.push_diagnostic(
+            Diagnostic::new(format!(
+                "Expected a value of type {EXCEPTION_TYPE}, found {}",
+                data_type.get_name()
+            ))
+            .with_error_code("E169")
+            .with_location(node),
+        );
+    }
 }
 
 fn validate_for_loop<T: AnnotationMap>(

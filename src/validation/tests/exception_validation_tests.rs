@@ -1,0 +1,347 @@
+use insta::assert_snapshot;
+
+use crate::test_utils::tests::parse_and_validate_buffered;
+
+#[test]
+fn statements_in_all_parts_of_a_try_statement_are_validated() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+            TRY
+                a := 1;
+            CATCH (b)
+                c := 2;
+            FINALLY
+                THROW e;
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E048]: Could not resolve reference to a
+      ┌─ <internal>:4:17
+      │
+    4 │                 a := 1;
+      │                 ^ Could not resolve reference to a
+
+    error[E048]: Could not resolve reference to b
+      ┌─ <internal>:5:20
+      │
+    5 │             CATCH (b)
+      │                    ^ Could not resolve reference to b
+
+    error[E048]: Could not resolve reference to c
+      ┌─ <internal>:6:17
+      │
+    6 │                 c := 2;
+      │                 ^ Could not resolve reference to c
+
+    error[E048]: Could not resolve reference to e
+      ┌─ <internal>:8:23
+      │
+    8 │                 THROW e;
+      │                       ^ Could not resolve reference to e
+    ");
+}
+
+#[test]
+fn members_of_the_builtin_exception_type_resolve() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+        VAR
+            ex : EXCEPTION;
+            code : DINT;
+        END_VAR
+            ex.nCode := 1;
+            ex.sMessage := 'message';
+            ex.sPouName := 'main';
+            ex.nLine := 4;
+            code := ex.nUnknown;
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E048]: Could not resolve reference to nUnknown
+       ┌─ <internal>:11:24
+       │
+    11 │             code := ex.nUnknown;
+       │                        ^^^^^^^^ Could not resolve reference to nUnknown
+    ");
+}
+
+#[test]
+fn a_user_type_cannot_be_named_exception() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    error[E004]: EXCEPTION can not be used as a name because it is a built-in datatype
+      ┌─ <internal>:2:14
+      │
+    2 │         TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+      │              ^^^^^^^^^ EXCEPTION can not be used as a name because it is a built-in datatype
+
+    error[E004]: EXCEPTION: Ambiguous datatype.
+      ┌─ <internal>:2:14
+      │
+    2 │         TYPE EXCEPTION : STRUCT a : INT; END_STRUCT END_TYPE
+      │              ^^^^^^^^^ EXCEPTION: Ambiguous datatype.
+    ");
+}
+
+#[test]
+fn try_without_catch_or_finally_is_an_error() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+        VAR
+            x : DINT;
+        END_VAR
+            TRY
+                x := 1;
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E167]: TRY requires a CATCH or a FINALLY clause
+      ┌─ <internal>:8:13
+      │
+    8 │             END_TRY
+      │             ^^^^^^^ TRY requires a CATCH or a FINALLY clause
+    ");
+}
+
+#[test]
+fn try_with_catch_or_finally_is_valid() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+        VAR
+            x : DINT;
+            ex : EXCEPTION;
+        END_VAR
+            TRY
+                x := 1;
+            CATCH
+            END_TRY
+
+            TRY
+                x := 2;
+            FINALLY
+            END_TRY
+
+            TRY
+                x := 3;
+            CATCH (ex)
+                x := ex.nCode;
+            FINALLY
+                x := 4;
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"");
+}
+
+#[test]
+fn rethrow_outside_of_catch_is_an_error() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+            THROW;
+
+            TRY
+                THROW;
+            FINALLY
+                THROW;
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E168]: THROW without an exception is only allowed in a CATCH clause
+      ┌─ <internal>:3:13
+      │
+    3 │             THROW;
+      │             ^^^^^ THROW without an exception is only allowed in a CATCH clause
+
+    error[E168]: THROW without an exception is only allowed in a CATCH clause
+      ┌─ <internal>:6:17
+      │
+    6 │                 THROW;
+      │                 ^^^^^ THROW without an exception is only allowed in a CATCH clause
+
+    error[E168]: THROW without an exception is only allowed in a CATCH clause
+      ┌─ <internal>:8:17
+      │
+    8 │                 THROW;
+      │                 ^^^^^ THROW without an exception is only allowed in a CATCH clause
+    ");
+}
+
+#[test]
+fn rethrow_anywhere_inside_of_catch_is_valid() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+        VAR
+            x : DINT;
+        END_VAR
+            TRY
+                x := 1;
+            CATCH
+                THROW;
+                IF x = 1 THEN
+                    THROW;
+                END_IF
+                TRY
+                    THROW;
+                FINALLY
+                    THROW;
+                END_TRY
+            END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"");
+}
+
+#[test]
+fn rethrow_in_a_catch_does_not_reach_into_a_called_action() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        PROGRAM main
+            TRY
+                THROW;
+            CATCH
+                cleanup();
+            END_TRY
+        END_PROGRAM
+
+        ACTIONS main
+            ACTION cleanup
+                THROW;
+            END_ACTION
+        END_ACTIONS
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E168]: THROW without an exception is only allowed in a CATCH clause
+      ┌─ <internal>:4:17
+      │
+    4 │                 THROW;
+      │                 ^^^^^ THROW without an exception is only allowed in a CATCH clause
+
+    error[E168]: THROW without an exception is only allowed in a CATCH clause
+       ┌─ <internal>:12:17
+       │
+    12 │                 THROW;
+       │                 ^^^^^ THROW without an exception is only allowed in a CATCH clause
+    ");
+}
+
+#[test]
+fn thrown_values_must_be_of_type_exception() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        TYPE AliasedException : EXCEPTION; END_TYPE
+
+        FUNCTION make : EXCEPTION
+        END_FUNCTION
+
+        PROGRAM main
+        VAR
+            ex : EXCEPTION;
+            aliased : AliasedException;
+            reference : REFERENCE TO EXCEPTION;
+            code : DINT;
+            message : STRING;
+        END_VAR
+            THROW ex;
+            THROW aliased;
+            THROW reference;
+            THROW make();
+            THROW code;
+            THROW message;
+            THROW 1001;
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E169]: Expected a value of type EXCEPTION, found DINT
+       ┌─ <internal>:19:19
+       │
+    19 │             THROW code;
+       │                   ^^^^ Expected a value of type EXCEPTION, found DINT
+
+    error[E169]: Expected a value of type EXCEPTION, found STRING
+       ┌─ <internal>:20:19
+       │
+    20 │             THROW message;
+       │                   ^^^^^^^ Expected a value of type EXCEPTION, found STRING
+
+    error[E169]: Expected a value of type EXCEPTION, found DINT
+       ┌─ <internal>:21:19
+       │
+    21 │             THROW 1001;
+       │                   ^^^^ Expected a value of type EXCEPTION, found DINT
+    ");
+}
+
+#[test]
+fn catch_variables_must_be_writable_exceptions() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        TYPE AliasedException : EXCEPTION; END_TYPE
+
+        PROGRAM main
+        VAR
+            ex : EXCEPTION;
+            aliased : AliasedException;
+            code : DINT;
+        END_VAR
+        VAR CONSTANT
+            fixed : EXCEPTION;
+        END_VAR
+            TRY code := 1; CATCH (ex) END_TRY
+            TRY code := 2; CATCH (aliased) END_TRY
+            TRY code := 3; CATCH (code) END_TRY
+            TRY code := 4; CATCH (fixed) END_TRY
+            TRY code := 5; CATCH (EXCEPTION) END_TRY
+        END_PROGRAM
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E169]: Expected a value of type EXCEPTION, found DINT
+       ┌─ <internal>:15:35
+       │
+    15 │             TRY code := 3; CATCH (code) END_TRY
+       │                                   ^^^^ Expected a value of type EXCEPTION, found DINT
+
+    error[E036]: Cannot assign to CONSTANT 'main.fixed'
+       ┌─ <internal>:16:35
+       │
+    16 │             TRY code := 4; CATCH (fixed) END_TRY
+       │                                   ^^^^^ Cannot assign to CONSTANT 'main.fixed'
+
+    error[E050]: Expression EXCEPTION is not assignable.
+       ┌─ <internal>:17:35
+       │
+    17 │             TRY code := 5; CATCH (EXCEPTION) END_TRY
+       │                                   ^^^^^^^^^ Expression EXCEPTION is not assignable.
+    ");
+}

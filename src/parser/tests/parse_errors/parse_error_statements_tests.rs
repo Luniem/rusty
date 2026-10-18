@@ -1234,3 +1234,23 @@ fn if_with_missing_end_if_in_catch_recovers_at_end_try() {
       │             ^^^^^^^ Unexpected token: expected KeywordEndIf but found 'END_TRY'
     ");
 }
+
+#[test]
+fn call_as_catch_variable() {
+    let src = "PROGRAM My_PRG
+            TRY
+                x := 1;
+            CATCH (make())
+            END_TRY
+        END_PROGRAM
+    ";
+    let (_, diagnostics) = parse_buffered(src);
+
+    assert_snapshot!(diagnostics, @"
+    error[E050]: Expression make() is not assignable.
+      ┌─ <internal>:4:20
+      │
+    4 │             CATCH (make())
+      │                    ^^^^^^ Expression make() is not assignable.
+    ");
+}

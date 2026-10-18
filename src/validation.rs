@@ -47,6 +47,8 @@ pub struct ValidationContext<'s, T: AnnotationMap> {
     is_cast: bool,
     /// the arguments of the call are not converted to its parameters, see `skips_argument_conversions`
     skips_argument_conversions: bool,
+    /// the statement is part of the CATCH clause of a TRY statement
+    is_in_catch: bool,
 }
 
 impl<'s, T: AnnotationMap> ValidationContext<'s, T> {
@@ -91,6 +93,14 @@ impl<'s, T: AnnotationMap> ValidationContext<'s, T> {
     fn set_cast(&self) -> Self {
         ValidationContext { is_cast: true, ..self.to_owned() }
     }
+
+    fn set_in_catch(&self) -> Self {
+        ValidationContext { is_in_catch: true, ..self.to_owned() }
+    }
+
+    fn is_in_catch(&self) -> bool {
+        self.is_in_catch
+    }
 }
 
 impl<T: AnnotationMap> Clone for ValidationContext<'_, T> {
@@ -102,6 +112,7 @@ impl<T: AnnotationMap> Clone for ValidationContext<'_, T> {
             is_call: self.is_call,
             is_cast: self.is_cast,
             skips_argument_conversions: self.skips_argument_conversions,
+            is_in_catch: self.is_in_catch,
         }
     }
 }
@@ -196,6 +207,7 @@ impl<'a> Validator<'a> {
             is_call: false,
             is_cast: false,
             skips_argument_conversions: false,
+            is_in_catch: false,
         };
         // Validate POU and declared Variables
         for pou in &unit.pous {

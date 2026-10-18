@@ -72,7 +72,7 @@ fn parse_try_statement(lexer: &mut ParseSession) -> AstNode {
     let catch_block = (lexer.last_token == KeywordCatch).then(|| {
         let variable = (lexer.token == KeywordParensOpen).then(|| {
             lexer.advance(); // (
-            Box::new(parse_any_in_region(lexer, vec![KeywordParensClose], parse_reference))
+            Box::new(parse_any_in_region(lexer, vec![KeywordParensClose], parse_catch_variable))
         });
         let body = parse_body_in_region(lexer, vec![KeywordEndTry, KeywordFinally]);
         CatchBlock { variable, body }
@@ -87,6 +87,23 @@ fn parse_try_statement(lexer: &mut ParseSession) -> AstNode {
         lexer.source_range_factory.create_range(start..lexer.last_range.end),
         lexer.next_id(),
     )
+}
+
+/// The caught exception is written into the catch variable, so a call cannot take its place.
+fn parse_catch_variable(lexer: &mut ParseSession) -> AstNode {
+    let start = lexer.range().start;
+    let variable = parse_reference(lexer);
+    if variable.is_call() {
+        let range = start..lexer.last_range.end;
+        let expression = lexer.slice_region(range.clone()).to_string();
+        let location = lexer.source_range_factory.create_range(range);
+        lexer.accept_diagnostic(
+            Diagnostic::new(format!("Expression {expression} is not assignable."))
+                .with_error_code("E050")
+                .with_location(location),
+        );
+    }
+    variable
 }
 
 fn parse_if_statement(lexer: &mut ParseSession) -> AstNode {
