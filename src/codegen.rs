@@ -10,7 +10,7 @@ use std::{
 use self::{
     debug::{Debug, DebugBuilderEnum},
     generators::{
-        data_type_generator,
+        data_type_generator, exception_generator,
         llvm::{GlobalValueExt, Llvm},
         pou_generator::{self, PouGenerator},
         variable_generator::VariableGenerator,
@@ -20,6 +20,7 @@ use self::{
 use crate::{
     output::{FormatOption, RelocationPreference},
     resolver::{AstAnnotations, Dependency, StringLiterals},
+    typesystem::EXCEPTION_TYPE,
     DebugLevel, OptimizationLevel, Target,
 };
 
@@ -186,6 +187,10 @@ impl<'ink> CodeGen<'ink> {
         let llvm_gv_index =
             variable_generator.generate_global_variables(dependencies, &self.module_location)?;
         index.merge(llvm_gv_index);
+
+        if dependencies.contains(&Dependency::Datatype(EXCEPTION_TYPE.to_string())) {
+            index.merge(exception_generator::generate_exception_state(&self.module, &index)?);
+        }
 
         //Generate opaque functions for implementations and associate them with their types
         let llvm = Llvm::new(

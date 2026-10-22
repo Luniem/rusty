@@ -31,7 +31,7 @@ use crate::{
     typesystem::{
         self, get_bigger_type, get_date_time_arithmetic, DataTypeInformation, DateTimeArithmetic,
         InternalType, StringEncoding, StructSource, BOOL_TYPE, BYTE_TYPE, DATE_AND_TIME_TYPE, DATE_TYPE,
-        DINT_SIZE, DINT_TYPE, DWORD_TYPE, LINT_TYPE, LONG_DATE_AND_TIME_TYPE, LONG_DATE_TYPE,
+        DINT_SIZE, DINT_TYPE, DWORD_TYPE, EXCEPTION_TYPE, LINT_TYPE, LONG_DATE_AND_TIME_TYPE, LONG_DATE_TYPE,
         LONG_TIME_OF_DAY_TYPE, LONG_TIME_TYPE, LREAL_TYPE, LWORD_TYPE, REAL_TYPE, TIME_OF_DAY_TYPE,
         TIME_TYPE, VOID_TYPE, WORD_TYPE,
     },
@@ -2001,6 +2001,12 @@ impl<'i> TypeAnnotator<'i> {
         }
     }
 
+    /// Code that throws or catches needs the exception type for the slot that holds the exception
+    fn add_exception_dependencies(&mut self) {
+        let dependencies = self.get_datatype_dependencies(EXCEPTION_TYPE, FxIndexSet::default());
+        self.dependencies.extend(dependencies);
+    }
+
     fn get_datatype_dependencies(
         &self,
         datatype_name: &str,
@@ -2167,6 +2173,7 @@ impl<'i> TypeAnnotator<'i> {
                         stmt.else_block.iter().for_each(|s| self.visit_statement(ctx, s));
                     }
                     AstControlStatement::Try(stmt) => {
+                        self.add_exception_dependencies();
                         stmt.body.iter().for_each(|s| self.visit_statement(ctx, s));
                         if let Some(catch_block) = &stmt.catch_block {
                             if let Some(variable) = &catch_block.variable {
@@ -2474,6 +2481,7 @@ impl<'i> TypeAnnotator<'i> {
                 }
             }
             AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+                self.add_exception_dependencies();
                 if let Some(exception) = exception {
                     self.visit_statement(ctx, exception)
                 }

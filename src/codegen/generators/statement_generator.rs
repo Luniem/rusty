@@ -1,5 +1,6 @@
 // Copyright (c) 2020 Ghaith Hachem and Mathias Rieder
 use super::{
+    exception_generator::{EXCEPTION_FLAG, EXCEPTION_SLOT},
     expression_generator::{to_i1, ExpressionCodeGenerator},
     llvm::Llvm,
 };
@@ -10,12 +11,13 @@ use crate::{
     },
     index::{ImplementationIndexEntry, Index},
     resolver::{AnnotationMap, AstAnnotations, StatementAnnotation},
-    typesystem::DataTypeInformation,
+    typesystem::{DataTypeInformation, EXCEPTION_TYPE},
 };
 use inkwell::{
     basic_block::BasicBlock,
     builder::Builder,
     context::Context,
+    types::BasicType,
     values::{FunctionValue, PointerValue},
 };
 use plc_ast::{
@@ -23,7 +25,10 @@ use plc_ast::{
         flatten_expression_list, Allocation, AstNode, AstStatement, JumpStatement, LabelStatement, Operator,
         ReferenceAccess, ReferenceExpr,
     },
-    control_statements::{AstControlStatement, CaseStatement, IfStatement, LoopStatement, ReturnStatement},
+    control_statements::{
+        AstControlStatement, CaseStatement, IfStatement, LoopStatement, ReturnStatement, ThrowStatement,
+        TryStatement,
+    },
     literals::AstLiteral,
 };
 use plc_diagnostics::diagnostics::{Diagnostic, INTERNAL_LLVM_ERROR};
@@ -41,6 +46,9 @@ pub struct FunctionContext<'ink, 'b> {
     pub blocks: FxHashMap<String, BasicBlock<'ink>>,
 }
 
+/// The block that leaves the function with an exception. The dot keeps it apart from ST labels.
+const EXCEPTION_EXIT: &str = "exception.exit";
+
 /// the StatementCodeGenerator is used to generate statements (For, If, etc.) or expressions (references, literals, etc.)
 pub struct StatementCodeGenerator<'a, 'b> {
     llvm: &'b Llvm<'a>,
@@ -56,6 +64,10 @@ pub struct StatementCodeGenerator<'a, 'b> {
     pub current_loop_exit: Option<BasicBlock<'a>>,
     /// the block to jump to when you want to continue the loop
     pub current_loop_continue: Option<BasicBlock<'a>>,
+    /// the block to jump to when an exception is thrown; `None` leaves the function
+    pub current_exception_target: Option<BasicBlock<'a>>,
+    /// the exception that the enclosing CATCH clause handles, which a rethrow passes on
+    pub current_caught_exception: Option<PointerValue<'a>>,
 
     pub debug: &'b DebugBuilderEnum<'a>,
 }
@@ -80,6 +92,8 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             load_suffix: "".to_string(),
             current_loop_exit: None,
             current_loop_continue: None,
+            current_exception_target: None,
+            current_caught_exception: None,
             debug,
         }
     }
@@ -141,12 +155,8 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             AstStatement::RefAssignment(data, ..) => {
                 self.generate_ref_assignment(&llvm_index, &data.left, &data.right)?;
             }
-            AstStatement::ControlStatement(AstControlStatement::Try(_)) | AstStatement::ThrowStatement(_) => {
-                return Err(Diagnostic::codegen_error(
-                    "Exception handling is not supported by code generation yet",
-                    statement,
-                )
-                .into());
+            AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+                self.generate_throw_statement(&llvm_index, statement, exception.as_deref())?;
             }
             AstStatement::ControlStatement(ctl_statement, ..) => {
                 self.generate_control_statement(&llvm_index, ctl_statement)?
@@ -333,7 +343,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             AstControlStatement::RepeatLoop(_) | AstControlStatement::ForLoop(_) => {
                 unreachable!("desugared into while loop")
             }
-            AstControlStatement::Try(_) => unreachable!("rejected by generate_statement"),
+            AstControlStatement::Try(stmt) => self.generate_try_statement(llvm_index, stmt),
         }
     }
 
@@ -648,6 +658,213 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
 
         builder.position_at_end(continue_block);
         Ok(())
+    }
+
+    /// generates a TRY statement
+    ///
+    /// An exception in the TRY clause branches to the CATCH clause, or to FINALLY if there is no CATCH.
+    /// The FINALLY clause is generated once for each way into it: after TRY, after CATCH, and after an
+    /// exception. On the exceptional path the pending exception is kept aside while FINALLY runs and
+    /// is then passed on to the enclosing target. An exception in FINALLY replaces it.
+    fn generate_try_statement(
+        &self,
+        llvm_index: &'a LlvmTypedIndex<'b>,
+        stmt: &TryStatement,
+    ) -> Result<(), CodegenError> {
+        let (builder, current_function, context) = self.get_llvm_deps();
+        let catch_entry =
+            stmt.catch_block.as_ref().map(|_| context.append_basic_block(current_function, "catch"));
+        let finally_entry = stmt
+            .finally_block
+            .as_ref()
+            .map(|_| context.append_basic_block(current_function, "finally_exception"));
+        let continue_block = context.append_basic_block(current_function, "try_continue");
+        let exception_type = self.llvm_index.get_associated_type(EXCEPTION_TYPE)?;
+        let caught =
+            self.llvm.create_entry_local_variable(current_function, "__caught_exception", &exception_type)?;
+
+        // TRY
+        let try_generator = StatementCodeGenerator {
+            current_exception_target: catch_entry.or(finally_entry),
+            load_prefix: self.load_prefix.clone(),
+            load_suffix: self.load_suffix.clone(),
+            llvm_index,
+            ..*self
+        };
+        try_generator.generate_body(&stmt.body)?;
+        self.generate_finally_and_continue(stmt, continue_block)?;
+
+        // CATCH
+        if let (Some(catch_entry), Some(catch_block)) = (catch_entry, &stmt.catch_block) {
+            builder.position_at_end(catch_entry);
+            self.take_exception(caught)?;
+            if let Some(variable) = &catch_block.variable {
+                let target = self
+                    .create_expr_generator(llvm_index)
+                    .generate_expression_value(variable)?
+                    .get_basic_value_enum()
+                    .into_pointer_value();
+                self.copy_exception(target, caught)?;
+            }
+            let catch_generator = StatementCodeGenerator {
+                current_exception_target: finally_entry.or(self.current_exception_target),
+                current_caught_exception: Some(caught),
+                load_prefix: self.load_prefix.clone(),
+                load_suffix: self.load_suffix.clone(),
+                llvm_index,
+                ..*self
+            };
+            catch_generator.generate_body(&catch_block.body)?;
+            self.generate_finally_and_continue(stmt, continue_block)?;
+        }
+
+        // FINALLY after an exception
+        if let (Some(finally_entry), Some(finally_block)) = (finally_entry, &stmt.finally_block) {
+            builder.position_at_end(finally_entry);
+            self.take_exception(caught)?;
+            self.generate_body(finally_block)?;
+            self.copy_exception(self.exception_state(EXCEPTION_SLOT)?, caught)?;
+            self.branch_with_exception()?;
+        }
+
+        builder.position_at_end(continue_block);
+        Ok(())
+    }
+
+    /// Generates the FINALLY clause on a path without an exception, then leaves the TRY statement
+    fn generate_finally_and_continue(
+        &self,
+        stmt: &TryStatement,
+        continue_block: BasicBlock,
+    ) -> Result<(), CodegenError> {
+        if let Some(finally_block) = &stmt.finally_block {
+            self.generate_body(finally_block)?;
+        }
+        self.debug.set_debug_location(self.llvm, self.function_context, &stmt.end_location);
+        self.llvm.builder.build_unconditional_branch(continue_block)?;
+        Ok(())
+    }
+
+    /// generates a THROW statement
+    ///
+    /// The exception is copied into the slot with the POU and the line of the THROW, and the flag is
+    /// set. A THROW without an exception passes on the exception of the enclosing CATCH clause
+    /// unchanged.
+    fn generate_throw_statement(
+        &self,
+        llvm_index: &'a LlvmTypedIndex<'b>,
+        statement: &AstNode,
+        exception: Option<&AstNode>,
+    ) -> Result<(), CodegenError> {
+        let slot = self.exception_state(EXCEPTION_SLOT)?;
+        match exception {
+            Some(exception) => {
+                let exception_type = self.index.get_effective_type_or_void_by_name(EXCEPTION_TYPE);
+                self.create_expr_generator(llvm_index).generate_store(
+                    slot,
+                    exception_type.get_type_information(),
+                    exception,
+                )?;
+                self.register_debug_location(statement);
+                self.store_throw_location(slot, statement)?;
+            }
+            None => {
+                let caught = self.current_caught_exception.ok_or_else(|| {
+                    CodegenError::new("THROW without an exception outside of a CATCH clause", statement)
+                })?;
+                self.copy_exception(slot, caught)?;
+            }
+        }
+        self.branch_with_exception()?;
+        self.generate_buffer_block();
+        Ok(())
+    }
+
+    /// Writes the name of the POU and the line of the THROW statement into the exception
+    fn store_throw_location(
+        &self,
+        exception: PointerValue<'a>,
+        statement: &AstNode,
+    ) -> Result<(), CodegenError> {
+        let exception_type = self.llvm_index.get_associated_type(EXCEPTION_TYPE)?.into_struct_type();
+        let field_index = |name: &str| {
+            self.index
+                .find_member(EXCEPTION_TYPE, name)
+                .map(|it| it.get_location_in_parent())
+                .ok_or_else(|| CodegenError::new(format!("{EXCEPTION_TYPE} has no member {name}"), statement))
+        };
+
+        // POU name, cut to the length of the field
+        let pou_field = field_index("sPouName")?;
+        let pou_field_type = exception_type.get_field_type_at_index(pou_field).expect(INTERNAL_LLVM_ERROR);
+        let length = pou_field_type.into_array_type().len() as usize;
+        let mut pou_name = self.function_context.linking_context.get_call_name().as_bytes().to_vec();
+        pou_name.resize(length - 1, 0);
+        pou_name.push(0);
+        let pou_pointer =
+            self.llvm.builder.build_struct_gep(exception_type, exception, pou_field, "sPouName")?;
+        self.llvm.builder.build_store(pou_pointer, self.llvm.context.const_string(&pou_name, false))?;
+
+        // line
+        let line_field = field_index("nLine")?;
+        let line_type = exception_type.get_field_type_at_index(line_field).expect(INTERNAL_LLVM_ERROR);
+        let line =
+            line_type.into_int_type().const_int(statement.get_location().get_debug_line() as u64, false);
+        let line_pointer =
+            self.llvm.builder.build_struct_gep(exception_type, exception, line_field, "nLine")?;
+        self.llvm.builder.build_store(line_pointer, line)?;
+        Ok(())
+    }
+
+    /// Moves the propagating exception into `target` and clears the flag, because the exception is
+    /// no longer propagating
+    fn take_exception(&self, target: PointerValue<'a>) -> Result<(), CodegenError> {
+        self.copy_exception(target, self.exception_state(EXCEPTION_SLOT)?)?;
+        let flag = self.exception_state(EXCEPTION_FLAG)?;
+        self.llvm.builder.build_store(flag, self.llvm.context.i8_type().const_zero())?;
+        Ok(())
+    }
+
+    /// Sets the flag and branches to the current exception target
+    fn branch_with_exception(&self) -> Result<(), CodegenError> {
+        let flag = self.exception_state(EXCEPTION_FLAG)?;
+        self.llvm.builder.build_store(flag, self.llvm.context.i8_type().const_int(1, false))?;
+        self.llvm.builder.build_unconditional_branch(self.exception_target()?)?;
+        Ok(())
+    }
+
+    fn copy_exception(&self, target: PointerValue<'a>, source: PointerValue<'a>) -> Result<(), CodegenError> {
+        let exception_type = self.llvm_index.get_associated_type(EXCEPTION_TYPE)?;
+        let size = exception_type.size_of().expect(INTERNAL_LLVM_ERROR);
+        self.llvm.builder.build_memcpy(target, 1, source, 1, size)?;
+        Ok(())
+    }
+
+    fn exception_state(&self, name: &str) -> Result<PointerValue<'a>, CodegenError> {
+        self.llvm_index.find_global_value(name).map(|it| it.as_pointer_value()).ok_or_else(|| {
+            CodegenError::new(format!("{name} is not declared in this module"), SourceLocation::internal())
+        })
+    }
+
+    /// The block that handles an exception thrown at the current position
+    fn exception_target(&self) -> Result<BasicBlock<'a>, CodegenError> {
+        if let Some(target) = self.current_exception_target {
+            return Ok(target);
+        }
+        let function = self.function_context.function;
+        if let Some(exit) =
+            function.get_basic_block_iter().find(|it| it.get_name().to_bytes() == EXCEPTION_EXIT.as_bytes())
+        {
+            return Ok(exit);
+        }
+
+        // Without an enclosing TRY, the exception leaves the function
+        let current_block = self.llvm.builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
+        let exit = self.llvm.context.append_basic_block(function, EXCEPTION_EXIT);
+        self.llvm.builder.position_at_end(exit);
+        self.generate_return_statement()?;
+        self.llvm.builder.position_at_end(current_block);
+        Ok(exit)
     }
 
     /// generates an IF-Statement

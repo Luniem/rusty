@@ -219,7 +219,7 @@ Visualized:
 
 ## Dependencies
 
-While it annotates, the visitor records every type, variable, and callable the unit refers to. It follows a type into its members, an array into its element type, and a pointer into its target. Codegen uses the set to declare in a module only what that module needs, instead of every declaration of the project. For the unit of the walk example above, the set holds the data types `main`, `Buffer`, `INT`, and `DINT`, among others.
+While it annotates, the visitor records every type, variable, and callable the unit refers to. It follows a type into its members, an array into its element type, and a pointer into its target. Codegen uses the set to declare in a module only what that module needs, instead of every declaration of the project. A `TRY` or a `THROW` adds the type `EXCEPTION`, because codegen then needs the [exception state](05-codegen.md#try-and-throw). For the unit of the walk example above, the set holds the data types `main`, `Buffer`, `INT`, and `DINT`, among others.
 
 
 ## Where it lives

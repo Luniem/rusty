@@ -2845,7 +2845,8 @@ fn validate_catch_variable<T: AnnotationMap>(
                     .with_location(variable),
             );
         }
-        Some(StatementAnnotation::Variable { .. }) => {}
+        Some(StatementAnnotation::Variable { .. } | StatementAnnotation::Value { .. })
+            if variable.can_be_assigned_to() => {}
         Some(_) => {
             let expression = validator.context.slice(&variable.get_location());
             validator.push_diagnostic(

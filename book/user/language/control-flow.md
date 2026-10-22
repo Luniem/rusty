@@ -1,6 +1,6 @@
 # Control Flow
 
-Five statements decide what runs: two that choose, and three that repeat. Three more end a pass, a loop, or a POU early.
+Five statements decide what runs: two that choose, and three that repeat. Three more end a pass, a loop, or a POU early, and two handle errors.
 
 
 ## IF
@@ -124,6 +124,59 @@ FUNCTION Divide: DINT
     Divide := a / b;
 END_FUNCTION
 ```
+
+
+## TRY and THROW
+
+`THROW` stops the normal flow with an exception, and `TRY` handles it. An exception is a value of the built-in struct `EXCEPTION`:
+
+```iecst
+TYPE EXCEPTION :
+STRUCT
+    nCode : DINT;
+    sMessage : STRING[80];
+    sPouName : STRING[64];
+    nLine : UDINT;
+END_STRUCT
+END_TYPE
+```
+
+Set `nCode` and `sMessage` yourself. `THROW` writes the name of the POU and the line of the `THROW` into `sPouName` and `nLine`:
+
+```iecst
+PROGRAM Tank
+    VAR
+        level: DINT;
+        error, caught: EXCEPTION;
+        alarm, pump: BOOL;
+        checks: DINT;
+    END_VAR
+
+    TRY
+        IF level > 100 THEN
+            error.nCode := 1;
+            error.sMessage := 'tank full';
+            THROW error;
+        END_IF
+        pump := TRUE;      (* skipped after the THROW *)
+    CATCH (caught)
+        alarm := TRUE;     (* caught.sPouName is 'Tank' *)
+    FINALLY
+        checks := checks + 1;   (* runs in all cases *)
+    END_TRY
+END_PROGRAM
+```
+
+An exception in the `TRY` clause skips the rest of it. `CATCH` copies the exception into the variable in parentheses and runs its block. The variable must be of type `EXCEPTION` and can be any target of an assignment, such as an array element. Leave out the parentheses if you do not need the exception. `FINALLY` runs after the `TRY` clause, after the `CATCH` clause, and also when an exception leaves the statement. A `TRY` needs at least one of `CATCH` and `FINALLY`.
+
+An exception leaves a `TRY` statement when it has no `CATCH`, when the `CATCH` clause throws, or when the `FINALLY` clause throws, which replaces the pending exception. The enclosing `TRY` statement handles it next. Inside `CATCH`, `THROW;` without a value passes the caught exception on unchanged, with its original POU and line.
+
+An exception outside of every `TRY` ends the POU at once, like `RETURN`. The calling POU does not see the exception and continues.
+
+> [!NOTE]
+> `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause. When an exception ends a POU, its instances on the stack (`VAR_TEMP`, and the local variables of a function or method) do not run `FB_EXIT`.
+
+`TRY`, `CATCH`, `FINALLY`, `END_TRY`, and `THROW` are keywords, so you cannot use them as names.
 
 
 ## What's next

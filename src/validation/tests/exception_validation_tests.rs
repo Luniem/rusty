@@ -306,12 +306,16 @@ fn catch_variables_must_be_writable_exceptions() {
     let diagnostics = parse_and_validate_buffered(
         "
         TYPE AliasedException : EXCEPTION; END_TYPE
+        TYPE Holder : STRUCT last : EXCEPTION; END_STRUCT END_TYPE
 
         PROGRAM main
         VAR
             ex : EXCEPTION;
             aliased : AliasedException;
             code : DINT;
+            history : ARRAY[1..2] OF EXCEPTION;
+            holder : Holder;
+            target : REF_TO EXCEPTION;
         END_VAR
         VAR CONSTANT
             fixed : EXCEPTION;
@@ -321,27 +325,30 @@ fn catch_variables_must_be_writable_exceptions() {
             TRY code := 3; CATCH (code) END_TRY
             TRY code := 4; CATCH (fixed) END_TRY
             TRY code := 5; CATCH (EXCEPTION) END_TRY
+            TRY code := 6; CATCH (history[2]) END_TRY
+            TRY code := 7; CATCH (holder.last) END_TRY
+            TRY code := 8; CATCH (target^) END_TRY
         END_PROGRAM
         ",
     );
 
     assert_snapshot!(diagnostics, @"
     error[E169]: Expected a value of type EXCEPTION, found DINT
-       ┌─ <internal>:15:35
+       ┌─ <internal>:19:35
        │
-    15 │             TRY code := 3; CATCH (code) END_TRY
+    19 │             TRY code := 3; CATCH (code) END_TRY
        │                                   ^^^^ Expected a value of type EXCEPTION, found DINT
 
     error[E036]: Cannot assign to CONSTANT 'main.fixed'
-       ┌─ <internal>:16:35
+       ┌─ <internal>:20:35
        │
-    16 │             TRY code := 4; CATCH (fixed) END_TRY
+    20 │             TRY code := 4; CATCH (fixed) END_TRY
        │                                   ^^^^^ Cannot assign to CONSTANT 'main.fixed'
 
     error[E050]: Expression EXCEPTION is not assignable.
-       ┌─ <internal>:17:35
+       ┌─ <internal>:21:35
        │
-    17 │             TRY code := 5; CATCH (EXCEPTION) END_TRY
+    21 │             TRY code := 5; CATCH (EXCEPTION) END_TRY
        │                                   ^^^^^^^^^ Expression EXCEPTION is not assignable.
     ");
 }

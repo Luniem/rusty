@@ -1,0 +1,14 @@
+// REQUIRES: system-linux
+
+// Each unit that throws or catches defines the exception state as linkonce, so the linker keeps
+// one copy that all units share.
+
+// Compile each unit to its own object, then link both.
+RUN: %COMPILE -c --fpic %S/main.st -i %S/helper.st && mv %t.out %t.main.o
+RUN: %COMPILE -c --fpic %S/helper.st && mv %t.out %t.helper.o
+RUN: %COMPILE %t.main.o %t.helper.o
+RUN: %RUN | FileCheck-21 --check-prefix=OUTPUT %s
+RUN: nm %t.out | grep -c " __exception_active$" | FileCheck-21 --check-prefix=COUNT %s
+
+OUTPUT: main: 1 helper: 2
+COUNT: 1

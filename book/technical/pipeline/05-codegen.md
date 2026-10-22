@@ -368,6 +368,31 @@ continue:
 
 `FOR`, `WHILE`, and `REPEAT` all arrive as `WHILE TRUE` loops from the [loop desugarer](../participants/01-loop-desugar.md), with the exit conditions as ordinary `IF ... EXIT` statements in the body. Codegen emits only the skeleton, a `while_body` block that branches back to itself and a `continue` block after it; `EXIT` and `CONTINUE` become jumps to those two blocks.
 
+### `TRY` and `THROW`
+
+Exceptions use explicit propagation: a `THROW` is a few stores and a branch, and there is no unwinder or runtime library. Two globals hold the state, a flag that is set while an exception propagates and a slot that holds the exception. Each task runs on a thread of its own, so both are thread-local. The initial-exec model makes an access a fixed offset from the thread pointer, also in a shared library, without allocation. Codegen defines both only in a module whose dependency set holds `EXCEPTION`, and every such module defines them as `linkonce_odr`, so the linker keeps one copy:
+
+```llvm
+@__exception_active = linkonce_odr thread_local(initialexec) global i8 0
+@__exception        = linkonce_odr thread_local(initialexec) global %EXCEPTION zeroinitializer
+```
+
+The statement generator carries the block that handles an exception, like the blocks of `EXIT` and `CONTINUE`. A `THROW` copies its value into the slot, writes the name of the POU and the line of the `THROW` into `sPouName` and `nLine`, sets the flag, and branches to that block. For a `THROW error;` in line 25 of `main` inside a `TRY` with a `CATCH`:
+
+```llvm
+call void @llvm.memcpy.p0.p0.i64(ptr align 1 @__exception, ptr align 1 %error, i64 ...)            ; copy error into the slot
+store [65 x i8] c"main\00...", ptr getelementptr inbounds nuw (%EXCEPTION, ptr @__exception, i32 0, i32 2)   ; sPouName
+store i32 25, ptr getelementptr inbounds nuw (%EXCEPTION, ptr @__exception, i32 0, i32 3)          ; nLine
+store i8 1, ptr @__exception_active                                                                ; set the flag
+br label %catch                                                                                    ; to the handler
+```
+
+`TRY` creates a `catch` block, a `finally_exception` block, and a `try_continue` block after the statement, for the clauses that exist. In the `TRY` clause, an exception branches to `catch`, or to `finally_exception` without a `CATCH`. The `catch` block moves the exception from the slot into a local copy, clears the flag, and copies the exception into the catch variable. In the `CATCH` clause, an exception branches to `finally_exception`, or to the enclosing handler without a `FINALLY`. A `THROW` without a value copies the local copy back into the slot, so the location of the first `THROW` stays.
+
+The `FINALLY` clause is generated once for each way into it, as the [destructor calls](../participants/06-init.md) at each exit are: after `TRY`, after `CATCH`, and in `finally_exception`. That block keeps the pending exception in the local copy while the clause runs, copies it back, sets the flag again, and branches to the enclosing handler. A `THROW` in the clause branches to the enclosing handler directly, so its exception replaces the pending one.
+
+Outside of every `TRY`, the handler is an `exception.exit` block that returns from the function like its end does. Codegen creates it on the first `THROW` that needs it, so a POU without one has none. The dot in the name keeps it apart from the blocks of labels. The flag stays set after the return; a call does not test it, so the caller continues as if no exception had occurred. `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables.
+
 
 ## Initialization
 
