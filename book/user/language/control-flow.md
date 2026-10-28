@@ -171,7 +171,7 @@ An exception in the `TRY` clause skips the rest of it. `CATCH` copies the except
 
 An exception leaves a `TRY` statement when it has no `CATCH`, when the `CATCH` clause throws, or when the `FINALLY` clause throws, which replaces the pending exception. The enclosing `TRY` statement handles it next. Inside `CATCH`, `THROW;` without a value passes the caught exception on unchanged, with its original POU and line.
 
-An exception outside of every `TRY` ends the POU at once, like `RETURN`. The calling POU does not see the exception and continues.
+An exception outside of every `TRY` ends the POU at once, like `RETURN`, and continues in the calling POU as if the call had thrown it. The rest of the statement with the call does not run: after `x := f();`, `x` keeps its value, and a function block that throws does not copy its outputs (`=>`). This applies to functions, function blocks, methods, actions, and programs, and to calls through references and interfaces. A function declared `{external}` cannot throw.
 
 > [!NOTE]
 > `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause. When an exception ends a POU, its instances on the stack (`VAR_TEMP`, and the local variables of a function or method) do not run `FB_EXIT`.

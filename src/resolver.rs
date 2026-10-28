@@ -24,6 +24,7 @@ use plc_ast::{
 use plc_source::source_location::SourceLocation;
 use plc_util::convention::internal_type_name;
 
+use self::exceptions::{find_throwing_implementations, ThrowFacts};
 use crate::typesystem::VOID_INTERNAL_NAME;
 use crate::{
     builtins::{self, BuiltIn},
@@ -42,6 +43,7 @@ use crate::{
 };
 
 pub mod const_evaluator;
+pub mod exceptions;
 pub mod generics;
 
 #[cfg(test)]
@@ -1182,6 +1184,9 @@ pub struct AstAnnotations {
     bool_id: AstId,
 
     bool_annotation: StatementAnnotation,
+
+    /// the lowercase names of the implementations that can throw
+    throwing_implementations: FxHashSet<String>,
 }
 
 impl AnnotationMap for AstAnnotations {
@@ -1215,12 +1220,24 @@ impl AnnotationMap for AstAnnotations {
 
     fn import(&mut self, other: AnnotationMapImpl) {
         self.annotation_map.import(other);
+        self.throwing_implementations = find_throwing_implementations(&self.annotation_map.throw_facts);
     }
 }
 
 impl AstAnnotations {
     pub fn new(annotation_map: AnnotationMapImpl, bool_id: AstId) -> Self {
-        AstAnnotations { annotation_map, bool_id, bool_annotation: StatementAnnotation::value(BOOL_TYPE) }
+        let throwing_implementations = find_throwing_implementations(&annotation_map.throw_facts);
+        AstAnnotations {
+            annotation_map,
+            bool_id,
+            bool_annotation: StatementAnnotation::value(BOOL_TYPE),
+            throwing_implementations,
+        }
+    }
+
+    /// Returns true if an exception can leave the given implementation
+    pub fn can_throw(&self, implementation: &str) -> bool {
+        self.throwing_implementations.contains(&implementation.to_lowercase())
     }
 
     pub fn get_bool_id(&self) -> AstId {
@@ -1254,6 +1271,9 @@ pub struct AnnotationMapImpl {
     /// x := 10; // a call to `CheckRangeUnsigned` is maped to `10`
     hidden_function_calls: FxIndexMap<AstId, AstNode>,
 
+    /// maps the lowercase name of an implementation to what can make it throw
+    throw_facts: FxIndexMap<String, ThrowFacts>,
+
     // An index of newly created types
     pub new_index: Index,
 }
@@ -1269,6 +1289,7 @@ impl AnnotationMapImpl {
         self.type_hint_map.extend(other.type_hint_map);
         self.generic_nature_map.extend(other.generic_nature_map);
         self.hidden_function_calls.extend(other.hidden_function_calls);
+        self.throw_facts.extend(other.throw_facts);
         self.new_index.import(other.new_index);
     }
 
@@ -1396,6 +1417,10 @@ impl<'i> TypeAnnotator<'i> {
         for i in &unit.implementations {
             visitor.dependencies.extend(visitor.get_datatype_dependencies(&i.name, FxIndexSet::default()));
             i.statements.iter().for_each(|s| visitor.visit_statement(&body_ctx.with_pou(i.name.as_str()), s));
+            let facts = ThrowFacts::collect(index, &visitor.annotation_map, i);
+            if !facts.is_empty() {
+                visitor.annotation_map.throw_facts.insert(i.name.to_lowercase(), facts);
+            }
         }
 
         for config_variable in &unit.var_config {

@@ -10,7 +10,8 @@ use std::{
 use self::{
     debug::{Debug, DebugBuilderEnum},
     generators::{
-        data_type_generator, exception_generator,
+        data_type_generator,
+        exception_generator::{self, EXCEPTION_FLAG},
         llvm::{GlobalValueExt, Llvm},
         pou_generator::{self, PouGenerator},
         variable_generator::VariableGenerator,
@@ -189,7 +190,7 @@ impl<'ink> CodeGen<'ink> {
         index.merge(llvm_gv_index);
 
         if dependencies.contains(&Dependency::Datatype(EXCEPTION_TYPE.to_string())) {
-            index.merge(exception_generator::generate_exception_state(&self.module, &index)?);
+            index.merge(exception_generator::generate_exception_state(&self.module, &index, true)?);
         }
 
         //Generate opaque functions for implementations and associate them with their types
@@ -270,9 +271,19 @@ impl<'ink> CodeGen<'ink> {
         unit: &CompilationUnit,
         annotations: &AstAnnotations,
         global_index: &Index,
-        llvm_index: LlvmTypedIndex<'ink>,
+        mut llvm_index: LlvmTypedIndex<'ink>,
         constructors_only: bool,
     ) -> Result<GeneratedModule<'ink>, CodegenError> {
+        // A unit that only passes exceptions on needs the flag, but not the slot
+        let can_throw = unit.implementations.iter().any(|it| annotations.can_throw(&it.name));
+        if can_throw && llvm_index.find_global_value(EXCEPTION_FLAG).is_none() {
+            llvm_index.merge(exception_generator::generate_exception_state(
+                &self.module,
+                &llvm_index,
+                false,
+            )?);
+        }
+
         //generate all pous
         let llvm = Llvm::new(
             context,

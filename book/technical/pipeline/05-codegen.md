@@ -370,7 +370,7 @@ continue:
 
 ### `TRY` and `THROW`
 
-Exceptions use explicit propagation: a `THROW` is a few stores and a branch, and there is no unwinder or runtime library. Two globals hold the state, a flag that is set while an exception propagates and a slot that holds the exception. Each task runs on a thread of its own, so both are thread-local. The initial-exec model makes an access a fixed offset from the thread pointer, also in a shared library, without allocation. Codegen defines both only in a module whose dependency set holds `EXCEPTION`, and every such module defines them as `linkonce_odr`, so the linker keeps one copy:
+Exceptions use explicit propagation: a `THROW` is a few stores and a branch, and there is no unwinder or runtime library. Two globals hold the state, a flag that is set while an exception propagates and a slot that holds the exception. Each task runs on a thread of its own, so both are thread-local. The initial-exec model makes an access a fixed offset from the thread pointer, also in a shared library, without allocation. Codegen defines both in a module whose dependency set holds `EXCEPTION`, and only the flag in a module that only passes exceptions on. Every such module defines them as `linkonce_odr`, so the linker keeps one copy:
 
 ```llvm
 @__exception_active = linkonce_odr thread_local(initialexec) global i8 0
@@ -391,7 +391,24 @@ br label %catch                                                                 
 
 The `FINALLY` clause is generated once for each way into it, as the [destructor calls](../participants/06-init.md) at each exit are: after `TRY`, after `CATCH`, and in `finally_exception`. That block keeps the pending exception in the local copy while the clause runs, copies it back, sets the flag again, and branches to the enclosing handler. A `THROW` in the clause branches to the enclosing handler directly, so its exception replaces the pending one.
 
-Outside of every `TRY`, the handler is an `exception.exit` block that returns from the function like its end does. Codegen creates it on the first `THROW` that needs it, so a POU without one has none. The dot in the name keeps it apart from the blocks of labels. The flag stays set after the return; a call does not test it, so the caller continues as if no exception had occurred. `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables.
+Outside of every `TRY`, the handler is an `exception.exit` block that returns from the function like its end does. Codegen creates it empty on first use, and the POU generator adds the return after the body, so a POU that cannot throw has none. The dot in the name keeps it apart from the blocks of labels. The flag stays set after the return, and the caller tests it.
+
+The expression generator receives the handler from the statement generator. Directly after a call of a POU that [can throw](03-resolver.md#implementations-that-can-throw), it loads the flag and branches to the handler; the rest of the expression goes into a new block. The check comes before a function block copies its outputs, and a call that throws does not finish its statement, so `middle := fail(code) + 10;` neither adds nor assigns:
+
+```llvm
+  %call = call i32 @fail(i32 %load_code)
+  %exception_active = load i8, ptr @__exception_active                    ; read the flag
+  %has_exception = icmp ne i8 %exception_active, 0
+  br i1 %has_exception, label %exception.exit, label %call_continue      ; to the handler, or on
+
+call_continue:
+  %tmpVar = add i32 %call, 10
+  store i32 %tmpVar, ptr %middle
+```
+
+A call through a method table gets the check if one of the implementations it can reach can throw. A call of a POU that cannot throw gets no check, so code without exceptions is generated as before. The check can split a block in the middle of an expression, so a generator that adds an instruction to an earlier block, such as the `switch` of `CASE` and of `MUX`, takes that block after it generates the selector.
+
+`RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables. An exception that leaves a program leaves the flag set.
 
 
 ## Initialization

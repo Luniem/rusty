@@ -1,0 +1,12 @@
+// REQUIRES: system-linux
+
+// An exception passes through POUs of other units. Each unit sees the bodies of the others through
+// -i, so it knows which calls can throw.
+
+RUN: %COMPILE -c --fpic %S/thrower.st && mv %t.out %t.thrower.o
+RUN: %COMPILE -c --fpic %S/middle.st -i %S/thrower.st && mv %t.out %t.middle.o
+RUN: %COMPILE -c --fpic %S/main.st -i %S/middle.st -i %S/thrower.st && mv %t.out %t.main.o
+RUN: %COMPILE %t.main.o %t.middle.o %t.thrower.o
+RUN: %RUN | FileCheck-21 --check-prefix=OUTPUT %s
+
+OUTPUT: caught: 4 thrower 0

@@ -1,6 +1,6 @@
 // Copyright (c) 2020 Ghaith Hachem and Mathias Rieder
 use super::{
-    exception_generator::{EXCEPTION_FLAG, EXCEPTION_SLOT},
+    exception_generator::{exception_exit_block, EXCEPTION_FLAG, EXCEPTION_SLOT},
     expression_generator::{to_i1, ExpressionCodeGenerator},
     llvm::Llvm,
 };
@@ -45,9 +45,6 @@ pub struct FunctionContext<'ink, 'b> {
     /// The blocks/labels this function can use
     pub blocks: FxHashMap<String, BasicBlock<'ink>>,
 }
-
-/// The block that leaves the function with an exception. The dot keeps it apart from ST labels.
-const EXCEPTION_EXIT: &str = "exception.exit";
 
 /// the StatementCodeGenerator is used to generate statements (For, If, etc.) or expressions (references, literals, etc.)
 pub struct StatementCodeGenerator<'a, 'b> {
@@ -103,14 +100,16 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
         &'a self,
         llvm_index: &'b LlvmTypedIndex<'a>,
     ) -> ExpressionCodeGenerator<'a, 'b> {
-        ExpressionCodeGenerator::new(
+        let mut generator = ExpressionCodeGenerator::new(
             self.llvm,
             self.index,
             self.annotations,
             llvm_index,
             self.function_context,
             self.debug,
-        )
+        );
+        generator.exception_target = self.current_exception_target;
+        generator
     }
 
     /// generates a list of statements
@@ -303,7 +302,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
         // Construct the expression generator directly (late-bound lifetimes) instead
         // of via create_expr_generator, whose `&'a self` receiver would pin the
         // borrow of `llvm_index` and prevent returning it.
-        let exp_gen = ExpressionCodeGenerator::new(
+        let mut exp_gen = ExpressionCodeGenerator::new(
             self.llvm,
             self.index,
             self.annotations,
@@ -311,6 +310,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             self.function_context,
             self.debug,
         );
+        exp_gen.exception_target = self.current_exception_target;
         self.llvm.generate_variable_initializer(
             &llvm_index,
             self.index,
@@ -490,11 +490,12 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
         //Continue
         let continue_block = context.append_basic_block(current_function, "continue");
 
-        let basic_block = builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
         let exp_gen = self.create_expr_generator(llvm_index);
         // The selector load and the switch below share the selector's location
         self.register_debug_location(&stmt.selector);
         let selector_statement = exp_gen.generate_expression(&stmt.selector)?;
+        // A call in the selector can end the current block, so the switch goes into the block after it
+        let basic_block = builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
 
         let mut cases = Vec::new();
         let else_block = context.append_basic_block(current_function, "else");
@@ -829,7 +830,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
     fn branch_with_exception(&self) -> Result<(), CodegenError> {
         let flag = self.exception_state(EXCEPTION_FLAG)?;
         self.llvm.builder.build_store(flag, self.llvm.context.i8_type().const_int(1, false))?;
-        self.llvm.builder.build_unconditional_branch(self.exception_target()?)?;
+        self.llvm.builder.build_unconditional_branch(self.exception_target())?;
         Ok(())
     }
 
@@ -846,25 +847,11 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
         })
     }
 
-    /// The block that handles an exception thrown at the current position
-    fn exception_target(&self) -> Result<BasicBlock<'a>, CodegenError> {
-        if let Some(target) = self.current_exception_target {
-            return Ok(target);
-        }
-        let function = self.function_context.function;
-        if let Some(exit) =
-            function.get_basic_block_iter().find(|it| it.get_name().to_bytes() == EXCEPTION_EXIT.as_bytes())
-        {
-            return Ok(exit);
-        }
-
-        // Without an enclosing TRY, the exception leaves the function
-        let current_block = self.llvm.builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
-        let exit = self.llvm.context.append_basic_block(function, EXCEPTION_EXIT);
-        self.llvm.builder.position_at_end(exit);
-        self.generate_return_statement()?;
-        self.llvm.builder.position_at_end(current_block);
-        Ok(exit)
+    /// The block that handles an exception thrown at the current position. Without an enclosing TRY,
+    /// the exception leaves the function.
+    fn exception_target(&self) -> BasicBlock<'a> {
+        self.current_exception_target
+            .unwrap_or_else(|| exception_exit_block(self.llvm.context, self.function_context.function))
     }
 
     /// generates an IF-Statement
