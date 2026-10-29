@@ -1,0 +1,17 @@
+// REQUIRES: system-linux
+
+// An exception that leaves a program stays pending until the runtime takes it with
+// __exception_take. The state is thread-local, so each task sees only its own exception, also in a
+// library that the runtime loads with dlopen.
+
+RUN: rm -rf %t.dir && mkdir -p %t.dir
+RUN: %COMPILE --shared --fpic %S/tasks.st && mv %t.out %t.dir/libtasks.so
+RUN: cc %S/runtime.c -ldl -lpthread -o %t.dir/runtime
+RUN: env LD_LIBRARY_PATH=%t.dir:%STDLIBDIR %t.dir/runtime %t.dir/libtasks.so | FileCheck-21 %s
+
+CHECK: working task: no exception
+CHECK-NEXT: working task: started 1 finished 1
+CHECK-NEXT: failing task: exception 7 'check failed' in check at line 11
+CHECK-NEXT: failing task: started 1 finished 0
+CHECK-NEXT: failing task: no exception
+CHECK-NEXT: failing task: started 2 finished 1

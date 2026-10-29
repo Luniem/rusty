@@ -173,6 +173,8 @@ An exception leaves a `TRY` statement when it has no `CATCH`, when the `CATCH` c
 
 An exception outside of every `TRY` ends the POU at once, like `RETURN`, and continues in the calling POU as if the call had thrown it. The rest of the statement with the call does not run: after `x := f();`, `x` keeps its value, and a function block that throws does not copy its outputs (`=>`). This applies to functions, function blocks, methods, actions, and programs, and to calls through references and interfaces. A function declared `{external}` cannot throw.
 
+An exception that no POU handles ends the program for the current cycle. The runtime that calls the program gets the exception and decides what happens next; see [The C Interface](../interop/c-interface.md#exceptions).
+
 > [!NOTE]
 > `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause. When an exception ends a POU, its instances on the stack (`VAR_TEMP`, and the local variables of a function or method) do not run `FB_EXIT`.
 

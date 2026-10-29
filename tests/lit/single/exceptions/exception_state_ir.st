@@ -17,6 +17,21 @@ END_FUNCTION
 // CHECK: @__exception_active = linkonce_odr thread_local(initialexec) global i8 0
 // CHECK: @__exception = linkonce_odr thread_local(initialexec) global %EXCEPTION zeroinitializer
 
+// The runtime takes an exception that leaves a program: read and clear the flag, copy the exception
+// CHECK-LABEL: define weak_odr i32 @__exception_take(ptr %0)
+// CHECK: %active = load i8, ptr @__exception_active
+// CHECK-NEXT: store i8 0, ptr @__exception_active
+// CHECK-NEXT: %pending = icmp ne i8 %active, 0
+// CHECK-NEXT: %has_target = icmp ne ptr %0, null
+// CHECK-NEXT: %copy_exception = and i1 %pending, %has_target
+// CHECK-NEXT: br i1 %copy_exception, label %copy, label %done
+// CHECK: copy:
+// CHECK-NEXT: call void @llvm.memcpy.{{.*}}(ptr align 1 %0, ptr align 1 @__exception,
+// CHECK: done:
+// CHECK-NEXT: %result = zext i1 %pending to i32
+// CHECK-NEXT: ret i32 %result
+
+// CHECK-LABEL: define i32 @main()
 // THROW copies the exception into the slot, writes POU and line, sets the flag and branches to CATCH
 // CHECK: call void @llvm.memcpy.{{.*}}(ptr align 1 @__exception, ptr align 1 %error,
 // CHECK: store {{(volatile )?}}[65 x i8] c"main\00{{.*}}", ptr getelementptr inbounds nuw (%EXCEPTION, ptr @__exception, i32 0, i32 2)

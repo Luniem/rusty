@@ -408,7 +408,27 @@ call_continue:
 
 A call through a method table gets the check if one of the implementations it can reach can throw. A call of a POU that cannot throw gets no check, so code without exceptions is generated as before. The check can split a block in the middle of an expression, so a generator that adds an instruction to an earlier block, such as the `switch` of `CASE` and of `MUX`, takes that block after it generates the selector.
 
-`RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables. An exception that leaves a program leaves the flag set.
+`RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables. An exception that leaves code that C calls, such as a program, leaves the flag set. A module that defines the slot also defines `int __exception_take(EXCEPTION *target)`, which reads and clears the flag and copies a pending exception. The runtime calls it after each cycle. Nothing in the module calls it, so it is `weak_odr` and not `linkonce_odr`, which the optimizer could delete:
+
+```llvm
+define weak_odr i32 @__exception_take(ptr %0) {
+entry:
+  %active = load i8, ptr @__exception_active                     ; read the flag
+  store i8 0, ptr @__exception_active                            ; and clear it
+  %pending = icmp ne i8 %active, 0
+  %has_target = icmp ne ptr %0, null
+  %copy_exception = and i1 %pending, %has_target
+  br i1 %copy_exception, label %copy, label %done
+
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %0, ptr align 1 @__exception, i64 ...)   ; copy the exception
+  br label %done
+
+done:
+  %result = zext i1 %pending to i32                              ; 1 if an exception was pending
+  ret i32 %result
+}
+```
 
 
 ## Initialization
