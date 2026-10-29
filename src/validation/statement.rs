@@ -176,7 +176,9 @@ pub fn visit_statement<T: AnnotationMap>(
             validate_call(validator, &data.operator, data.parameters.as_deref(), &call_context);
             validate_operator_call_conversions(validator, statement, context);
         }
-        AstStatement::ControlStatement(kind) => validate_control_statement(validator, kind, context),
+        AstStatement::ControlStatement(kind) => {
+            validate_control_statement(validator, kind, statement, context)
+        }
         AstStatement::CaseCondition(condition) => {
             // if we get here, then a `CaseCondition` is used outside a `CaseStatement`
             // `CaseCondition` are used as a marker for `CaseStatements` and are not passed as such to the `CaseStatement.case_blocks`
@@ -197,9 +199,15 @@ pub fn visit_statement<T: AnnotationMap>(
                 ))
             }
         }
-        // AstStatement::ExitStatement { location, id } => (),
-        // AstStatement::ContinueStatement { location, id } => (),
-        // AstStatement::ReturnStatement { location, id } => (),
+        AstStatement::ReturnStatement(_) if context.return_leaves_finally => {
+            report_jump_out_of_finally(validator, "RETURN", statement)
+        }
+        AstStatement::ExitStatement(_) if context.loop_jump_leaves_finally => {
+            report_jump_out_of_finally(validator, "EXIT", statement)
+        }
+        AstStatement::ContinueStatement(_) if context.loop_jump_leaves_finally => {
+            report_jump_out_of_finally(validator, "CONTINUE", statement)
+        }
         // AstStatement::LiteralNull { location, id } => (),
         AstStatement::ThrowStatement(ThrowStatement { exception }) => {
             validate_throw_statement(validator, statement, exception.as_deref(), context)
@@ -554,6 +562,7 @@ where
 fn validate_control_statement<T: AnnotationMap>(
     validator: &mut Validator,
     control_statement: &AstControlStatement,
+    statement: &AstNode,
     context: &ValidationContext<T>,
 ) {
     match control_statement {
@@ -571,16 +580,18 @@ fn validate_control_statement<T: AnnotationMap>(
             if let Some(by_step) = &stmt.by_step {
                 visit_statement(validator, by_step, context);
             }
-            stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
+            let body_context = context.set_in_loop();
+            stmt.body.iter().for_each(|s| visit_statement(validator, s, &body_context));
         }
         AstControlStatement::WhileLoop(stmt) | AstControlStatement::RepeatLoop(stmt) => {
             validate_condition(validator, context, &stmt.condition);
-            stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
+            let body_context = context.set_in_loop();
+            stmt.body.iter().for_each(|s| visit_statement(validator, s, &body_context));
         }
         AstControlStatement::Case(stmt) => {
             validate_case_statement(validator, &stmt.selector, &stmt.case_blocks, &stmt.else_block, context);
         }
-        AstControlStatement::Try(stmt) => validate_try_statement(validator, stmt, context),
+        AstControlStatement::Try(stmt) => validate_try_statement(validator, stmt, statement, context),
     }
 }
 
@@ -2805,6 +2816,7 @@ fn validate_case_statement<T: AnnotationMap>(
 fn validate_try_statement<T: AnnotationMap>(
     validator: &mut Validator,
     stmt: &TryStatement,
+    statement: &AstNode,
     context: &ValidationContext<T>,
 ) {
     if stmt.catch_block.is_none() && stmt.finally_block.is_none() {
@@ -2814,6 +2826,13 @@ fn validate_try_statement<T: AnnotationMap>(
                 .with_location(&stmt.end_location),
         );
     }
+
+    // A jump must not skip FINALLY. The TRY that the destructor lowering wraps around a body has an
+    // internal location; its FINALLY runs on RETURN as well.
+    let context = &match stmt.finally_block.is_some() && !statement.get_location().is_internal() {
+        true => context.set_in_try_with_finally(),
+        false => context.clone(),
+    };
 
     stmt.body.iter().for_each(|s| visit_statement(validator, s, context));
 
@@ -2829,6 +2848,14 @@ fn validate_try_statement<T: AnnotationMap>(
     if let Some(finally_block) = &stmt.finally_block {
         finally_block.iter().for_each(|s| visit_statement(validator, s, context));
     }
+}
+
+fn report_jump_out_of_finally(validator: &mut Validator, keyword: &str, statement: &AstNode) {
+    validator.push_diagnostic(
+        Diagnostic::new(format!("{keyword} cannot leave a TRY statement with a FINALLY clause"))
+            .with_error_code("E170")
+            .with_location(statement),
+    );
 }
 
 /// The caught exception is written into the catch variable, so it must be a writable variable.

@@ -389,7 +389,7 @@ br label %catch                                                                 
 
 `TRY` creates a `catch` block, a `finally_exception` block, and a `try_continue` block after the statement, for the clauses that exist. In the `TRY` clause, an exception branches to `catch`, or to `finally_exception` without a `CATCH`. The `catch` block moves the exception from the slot into a local copy, clears the flag, and copies the exception into the catch variable. In the `CATCH` clause, an exception branches to `finally_exception`, or to the enclosing handler without a `FINALLY`. A `THROW` without a value copies the local copy back into the slot, so the location of the first `THROW` stays.
 
-The `FINALLY` clause is generated once for each way into it, as the [destructor calls](../participants/06-init.md) at each exit are: after `TRY`, after `CATCH`, and in `finally_exception`. That block keeps the pending exception in the local copy while the clause runs, copies it back, sets the flag again, and branches to the enclosing handler. A `THROW` in the clause branches to the enclosing handler directly, so its exception replaces the pending one.
+The `FINALLY` clause is generated once for each way into it, as the [destructor calls](../participants/06-init.md) at each exit are: after `TRY`, after `CATCH`, in `finally_exception`, and before each `RETURN` that leaves the statement. That block keeps the pending exception in the local copy while the clause runs, copies it back, sets the flag again, and branches to the enclosing handler. A `THROW` in the clause branches to the enclosing handler directly, so its exception replaces the pending one.
 
 Outside of every `TRY`, the handler is an `exception.exit` block that returns from the function like its end does. Codegen creates it empty on first use, and the POU generator adds the return after the body, so a POU that cannot throw has none. The dot in the name keeps it apart from the blocks of labels. The flag stays set after the return, and the caller tests it.
 
@@ -408,7 +408,9 @@ call_continue:
 
 A call through a method table gets the check if one of the implementations it can reach can throw. A call of a POU that cannot throw gets no check, so code without exceptions is generated as before. The check can split a block in the middle of an expression, so a generator that adds an instruction to an earlier block, such as the `switch` of `CASE` and of `MUX`, takes that block after it generates the selector.
 
-`RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause, and an exception leaves a POU without the destructor calls for its stack variables. An exception that leaves code that C calls, such as a program, leaves the flag set. A module that defines the slot also defines `int __exception_take(EXCEPTION *target)`, which reads and clears the flag and copies a pending exception. The runtime calls it after each cycle. Nothing in the module calls it, so it is `weak_odr` and not `linkonce_odr`, which the optimizer could delete:
+Validation forbids `RETURN`, `EXIT`, and `CONTINUE` that leave a `TRY` statement with a `FINALLY` clause, except for the `TRY` statement around a body that the [init participant](../participants/06-init.md) creates for destructor calls. For that case, the statement generator also carries the enclosing `FINALLY` clauses, each with the handlers outside of its statement. A `RETURN` generates a copy of each of them, innermost first, and then the return.
+
+An exception that leaves code that C calls, such as a program, leaves the flag set. A module that defines the slot also defines `int __exception_take(EXCEPTION *target)`, which reads and clears the flag and copies a pending exception. The runtime calls it after each cycle. Nothing in the module calls it, so it is `weak_odr` and not `linkonce_odr`, which the optimizer could delete:
 
 ```llvm
 define weak_odr i32 @__exception_take(ptr %0) {

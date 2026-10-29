@@ -49,6 +49,10 @@ pub struct ValidationContext<'s, T: AnnotationMap> {
     skips_argument_conversions: bool,
     /// the statement is part of the CATCH clause of a TRY statement
     is_in_catch: bool,
+    /// a RETURN here would leave a TRY statement with a FINALLY clause
+    return_leaves_finally: bool,
+    /// an EXIT or CONTINUE here would leave a TRY statement with a FINALLY clause
+    loop_jump_leaves_finally: bool,
 }
 
 impl<'s, T: AnnotationMap> ValidationContext<'s, T> {
@@ -101,6 +105,15 @@ impl<'s, T: AnnotationMap> ValidationContext<'s, T> {
     fn is_in_catch(&self) -> bool {
         self.is_in_catch
     }
+
+    fn set_in_try_with_finally(&self) -> Self {
+        ValidationContext { return_leaves_finally: true, loop_jump_leaves_finally: true, ..self.to_owned() }
+    }
+
+    /// EXIT and CONTINUE in a loop body act on that loop, so they do not leave an enclosing TRY
+    fn set_in_loop(&self) -> Self {
+        ValidationContext { loop_jump_leaves_finally: false, ..self.to_owned() }
+    }
 }
 
 impl<T: AnnotationMap> Clone for ValidationContext<'_, T> {
@@ -113,6 +126,8 @@ impl<T: AnnotationMap> Clone for ValidationContext<'_, T> {
             is_cast: self.is_cast,
             skips_argument_conversions: self.skips_argument_conversions,
             is_in_catch: self.is_in_catch,
+            return_leaves_finally: self.return_leaves_finally,
+            loop_jump_leaves_finally: self.loop_jump_leaves_finally,
         }
     }
 }
@@ -208,6 +223,8 @@ impl<'a> Validator<'a> {
             is_cast: false,
             skips_argument_conversions: false,
             is_in_catch: false,
+            return_leaves_finally: false,
+            loop_jump_leaves_finally: false,
         };
         // Validate POU and declared Variables
         for pou in &unit.pous {

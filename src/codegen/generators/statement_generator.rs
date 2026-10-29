@@ -34,6 +34,7 @@ use plc_ast::{
 use plc_diagnostics::diagnostics::{Diagnostic, INTERNAL_LLVM_ERROR};
 use plc_source::source_location::SourceLocation;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
 /// the full context when generating statements inside a POU
 #[derive(Debug)]
@@ -44,6 +45,17 @@ pub struct FunctionContext<'ink, 'b> {
     pub function: FunctionValue<'ink>,
     /// The blocks/labels this function can use
     pub blocks: FxHashMap<String, BasicBlock<'ink>>,
+}
+
+/// A FINALLY clause that a RETURN inside its TRY statement runs before it leaves the function.
+/// Validation allows this only for the TRY that the destructor lowering wraps around a body.
+pub struct FinallyFrame<'a> {
+    body: Vec<AstNode>,
+    /// the handler of an exception in the FINALLY clause, the one outside of the TRY statement
+    exception_target: Option<BasicBlock<'a>>,
+    caught_exception: Option<PointerValue<'a>>,
+    /// the FINALLY clause of the enclosing TRY statement
+    outer: Option<Rc<FinallyFrame<'a>>>,
 }
 
 /// the StatementCodeGenerator is used to generate statements (For, If, etc.) or expressions (references, literals, etc.)
@@ -65,6 +77,8 @@ pub struct StatementCodeGenerator<'a, 'b> {
     pub current_exception_target: Option<BasicBlock<'a>>,
     /// the exception that the enclosing CATCH clause handles, which a rethrow passes on
     pub current_caught_exception: Option<PointerValue<'a>>,
+    /// the innermost FINALLY clause that a RETURN must run
+    pub enclosing_finally: Option<Rc<FinallyFrame<'a>>>,
 
     pub debug: &'b DebugBuilderEnum<'a>,
 }
@@ -91,6 +105,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             current_loop_continue: None,
             current_exception_target: None,
             current_caught_exception: None,
+            enclosing_finally: None,
             debug,
         }
     }
@@ -165,7 +180,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
                     self.generate_conditional_return(&llvm_index, statement, condition)?;
                 }
                 None => {
-                    self.generate_return_statement()?;
+                    self.generate_return_through_finally()?;
                     self.generate_buffer_block(); // XXX(volsa): This is not needed on x86 but if removed segfaults on ARM
                 }
             },
@@ -649,6 +664,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
             current_loop_continue: Some(while_body),
             load_prefix: self.load_prefix.clone(),
             load_suffix: self.load_suffix.clone(),
+            enclosing_finally: self.enclosing_finally.clone(),
             llvm_index,
             ..*self
         };
@@ -684,11 +700,23 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
         let caught =
             self.llvm.create_entry_local_variable(current_function, "__caught_exception", &exception_type)?;
 
+        // A RETURN in TRY or CATCH runs the FINALLY clause, with the handlers outside of the statement
+        let enclosing_finally = match &stmt.finally_block {
+            Some(body) => Some(Rc::new(FinallyFrame {
+                body: body.clone(),
+                exception_target: self.current_exception_target,
+                caught_exception: self.current_caught_exception,
+                outer: self.enclosing_finally.clone(),
+            })),
+            None => self.enclosing_finally.clone(),
+        };
+
         // TRY
         let try_generator = StatementCodeGenerator {
             current_exception_target: catch_entry.or(finally_entry),
             load_prefix: self.load_prefix.clone(),
             load_suffix: self.load_suffix.clone(),
+            enclosing_finally: enclosing_finally.clone(),
             llvm_index,
             ..*self
         };
@@ -712,6 +740,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
                 current_caught_exception: Some(caught),
                 load_prefix: self.load_prefix.clone(),
                 load_suffix: self.load_suffix.clone(),
+                enclosing_finally,
                 llvm_index,
                 ..*self
             };
@@ -730,6 +759,24 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
 
         builder.position_at_end(continue_block);
         Ok(())
+    }
+
+    /// Generates a copy of each enclosing FINALLY clause, innermost first, then the return
+    fn generate_return_through_finally(&self) -> Result<(), CodegenError> {
+        let mut frame = self.enclosing_finally.clone();
+        while let Some(finally) = frame {
+            let finally_generator = StatementCodeGenerator {
+                current_exception_target: finally.exception_target,
+                current_caught_exception: finally.caught_exception,
+                enclosing_finally: finally.outer.clone(),
+                load_prefix: self.load_prefix.clone(),
+                load_suffix: self.load_suffix.clone(),
+                ..*self
+            };
+            finally_generator.generate_body(&finally.body)?;
+            frame = finally.outer.clone();
+        }
+        self.generate_return_statement()
     }
 
     /// Generates the FINALLY clause on a path without an exception, then leaves the TRY statement
@@ -981,7 +1028,7 @@ impl<'a, 'b> StatementCodeGenerator<'a, 'b> {
 
         self.llvm.builder.position_at_end(then_block);
         self.register_debug_location(statement);
-        self.generate_return_statement()?;
+        self.generate_return_through_finally()?;
         self.llvm.builder.position_at_end(else_block);
 
         Ok(())

@@ -352,3 +352,103 @@ fn catch_variables_must_be_writable_exceptions() {
        │                                   ^^^^^^^^^ Expression EXCEPTION is not assignable.
     ");
 }
+
+#[test]
+fn jumps_cannot_leave_a_try_statement_with_finally() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        FUNCTION main : DINT
+        VAR i : DINT; END_VAR
+            WHILE TRUE DO
+                TRY
+                    RETURN;
+                CATCH
+                    EXIT;
+                FINALLY
+                    CONTINUE;
+                END_TRY
+            END_WHILE
+            TRY
+                TRY
+                    RETURN;
+                CATCH
+                    i := 1;
+                END_TRY
+            FINALLY
+                IF i > 0 THEN
+                    RETURN;
+                END_IF
+            END_TRY
+        END_FUNCTION
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"
+    error[E170]: RETURN cannot leave a TRY statement with a FINALLY clause
+      ┌─ <internal>:6:21
+      │
+    6 │                     RETURN;
+      │                     ^^^^^^ RETURN cannot leave a TRY statement with a FINALLY clause
+
+    error[E170]: EXIT cannot leave a TRY statement with a FINALLY clause
+      ┌─ <internal>:8:21
+      │
+    8 │                     EXIT;
+      │                     ^^^^ EXIT cannot leave a TRY statement with a FINALLY clause
+
+    error[E170]: CONTINUE cannot leave a TRY statement with a FINALLY clause
+       ┌─ <internal>:10:21
+       │
+    10 │                     CONTINUE;
+       │                     ^^^^^^^^ CONTINUE cannot leave a TRY statement with a FINALLY clause
+
+    error[E170]: RETURN cannot leave a TRY statement with a FINALLY clause
+       ┌─ <internal>:15:21
+       │
+    15 │                     RETURN;
+       │                     ^^^^^^ RETURN cannot leave a TRY statement with a FINALLY clause
+
+    error[E170]: RETURN cannot leave a TRY statement with a FINALLY clause
+       ┌─ <internal>:21:21
+       │
+    21 │                     RETURN;
+       │                     ^^^^^^ RETURN cannot leave a TRY statement with a FINALLY clause
+    ");
+}
+
+#[test]
+fn jumps_inside_a_try_statement_with_finally_are_valid() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        FUNCTION main : DINT
+        VAR i : DINT; END_VAR
+            TRY
+                FOR i := 1 TO 10 DO
+                    IF i = 3 THEN CONTINUE; END_IF
+                    IF i = 5 THEN EXIT; END_IF
+                END_FOR
+            CATCH
+                WHILE i > 0 DO
+                    i := i - 1;
+                    EXIT;
+                END_WHILE
+            FINALLY
+                REPEAT
+                    EXIT;
+                UNTIL TRUE END_REPEAT
+            END_TRY
+
+            // Without FINALLY, nothing is skipped
+            WHILE TRUE DO
+                TRY
+                    EXIT;
+                CATCH
+                    RETURN;
+                END_TRY
+            END_WHILE
+        END_FUNCTION
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @"");
+}

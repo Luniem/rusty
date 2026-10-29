@@ -175,8 +175,9 @@ An exception outside of every `TRY` ends the POU at once, like `RETURN`, and con
 
 An exception that no POU handles ends the program for the current cycle. The runtime that calls the program gets the exception and decides what happens next; see [The C Interface](../interop/c-interface.md#exceptions).
 
-> [!NOTE]
-> `RETURN`, `EXIT`, and `CONTINUE` leave a `TRY` statement without its `FINALLY` clause. When an exception ends a POU, its instances on the stack (`VAR_TEMP`, and the local variables of a function or method) do not run `FB_EXIT`.
+`RETURN`, `EXIT`, and `CONTINUE` cannot leave a `TRY` statement that has a `FINALLY` clause, from none of its clauses (E170), because the jump would skip `FINALLY` or discard a pending exception. A jump that stays inside the statement, such as `EXIT` of a loop in the `TRY` clause, is allowed. A `TRY` statement without `FINALLY` has no such rule.
+
+When an exception ends a POU, its instances on the stack (`VAR_TEMP`, and the local variables of a function or method) run `FB_EXIT`, as at the end and on `RETURN`. `FB_EXIT` can call other POUs while the exception is pending. An exception in `FB_EXIT` replaces the pending one, and the instances that are not cleaned up yet do not run `FB_EXIT`.
 
 `TRY`, `CATCH`, `FINALLY`, `END_TRY`, and `THROW` are keywords, so you cannot use them as names.
 

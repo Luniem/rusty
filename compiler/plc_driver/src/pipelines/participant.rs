@@ -224,14 +224,14 @@ impl InitParticipant {
 impl PipelineParticipantMut for InitParticipant {
     fn post_annotate(&mut self, annotated_project: AnnotatedProject) -> AnnotatedProject {
         // Create the init and exit lowerers
-        let AnnotatedProject { units, index, .. } = annotated_project;
+        let AnnotatedProject { units, index, annotations, .. } = annotated_project;
         let mut resulting_units = vec![];
         let index = Rc::new(index);
         let destructor = Destructor::new(self.id_provider.clone(), index.clone(), self.generate_externals);
         for unit in units {
             let initializer = Initializer::new(self.id_provider.clone(), self.generate_externals);
             let unit = initializer.apply_initialization(unit.unit, index.clone());
-            let unit = destructor.apply_destruction(unit);
+            let unit = destructor.apply_destruction(unit, &annotations);
             resulting_units.push(unit);
         }
         // Append new units, constructors and destructors to the ast and re-index
