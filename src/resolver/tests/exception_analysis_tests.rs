@@ -67,13 +67,19 @@ fn callers_of_a_throwing_implementation_can_throw() {
 }
 
 #[test]
-fn a_throw_counts_even_if_a_try_catches_it() {
+fn a_throw_that_a_catch_clause_takes_does_not_count() {
     let throwing = throwing_implementations(
         "
+        FUNCTION thrower : DINT
+        VAR error : EXCEPTION; END_VAR
+            THROW error;
+        END_FUNCTION
+
         FUNCTION handled : DINT
         VAR error : EXCEPTION; END_VAR
             TRY
                 THROW error;
+                thrower();
             CATCH
                 handled := 1;
             END_TRY
@@ -81,7 +87,58 @@ fn a_throw_counts_even_if_a_try_catches_it() {
         ",
     );
 
-    assert_eq!(throwing, vec!["handled"]);
+    assert_eq!(throwing, vec!["thrower"]);
+}
+
+#[test]
+fn a_throw_in_catch_or_finally_or_without_catch_counts() {
+    let throwing = throwing_implementations(
+        "
+        FUNCTION rethrows : DINT
+        VAR error : EXCEPTION; END_VAR
+            TRY
+                THROW error;
+            CATCH
+                THROW;
+            END_TRY
+        END_FUNCTION
+
+        FUNCTION throws_in_finally : DINT
+        VAR error : EXCEPTION; END_VAR
+            TRY
+                throws_in_finally := 1;
+            CATCH
+                throws_in_finally := 2;
+            FINALLY
+                THROW error;
+            END_TRY
+        END_FUNCTION
+
+        FUNCTION only_finally : DINT
+        VAR error : EXCEPTION; END_VAR
+            TRY
+                THROW error;
+            FINALLY
+                only_finally := 1;
+            END_TRY
+        END_FUNCTION
+
+        FUNCTION nested : DINT
+        VAR error : EXCEPTION; END_VAR
+            TRY
+                nested := 1;
+            CATCH
+                TRY
+                    THROW error;
+                FINALLY
+                    nested := 2;
+                END_TRY
+            END_TRY
+        END_FUNCTION
+        ",
+    );
+
+    assert_eq!(throwing, vec!["rethrows", "throws_in_finally", "only_finally", "nested"]);
 }
 
 #[test]

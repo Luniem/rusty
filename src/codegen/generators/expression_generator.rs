@@ -46,7 +46,7 @@ use crate::{
 };
 
 use super::{
-    exception_generator::{exception_exit_block, EXCEPTION_FLAG},
+    exception_generator::{exception_exit_block, mark_true_branch_unlikely, EXCEPTION_FLAG},
     llvm::Llvm,
     pou_generator::{
         for_each_int_extension_attr_loc, int_extension_attribute, target_uses_int_extension_attrs,
@@ -810,7 +810,8 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
         let target = self.exception_target.unwrap_or_else(|| exception_exit_block(context, function));
         let current_block = builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
         let continue_block = context.insert_basic_block_after(current_block, "call_continue");
-        builder.build_conditional_branch(is_active, target, continue_block)?;
+        let branch = builder.build_conditional_branch(is_active, target, continue_block)?;
+        mark_true_branch_unlikely(context, branch);
         builder.position_at_end(continue_block);
         Ok(())
     }

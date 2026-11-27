@@ -399,12 +399,14 @@ The expression generator receives the handler from the statement generator. Dire
   %call = call i32 @fail(i32 %load_code)
   %exception_active = load i8, ptr @__exception_active                    ; read the flag
   %has_exception = icmp ne i8 %exception_active, 0
-  br i1 %has_exception, label %exception.exit, label %call_continue      ; to the handler, or on
+  br i1 %has_exception, label %exception.exit, label %call_continue, !prof !1   ; to the handler, or on
 
 call_continue:
   %tmpVar = add i32 %call, 10
   store i32 %tmpVar, ptr %middle
 ```
+
+The `!prof` metadata `!{!"branch_weights", i32 1, i32 2000}` marks the branch to the handler as unlikely, with the weights that Clang gives `__builtin_expect`. LLVM then puts the handler out of the straight-line path of the normal case.
 
 A call through a method table gets the check if one of the implementations it can reach can throw. A call of a POU that cannot throw gets no check, so code without exceptions is generated as before. The check can split a block in the middle of an expression, so a generator that adds an instruction to an earlier block, such as the `switch` of `CASE` and of `MUX`, takes that block after it generates the selector.
 

@@ -13,7 +13,7 @@ use inkwell::{
     context::Context,
     module::{Linkage, Module},
     types::{BasicType, BasicTypeEnum},
-    values::{FunctionValue, GlobalValue},
+    values::{FunctionValue, GlobalValue, InstructionValue},
     AddressSpace, GlobalVisibility, IntPredicate, ThreadLocalMode,
 };
 use plc_diagnostics::diagnostics::INTERNAL_LLVM_ERROR;
@@ -29,6 +29,10 @@ pub const EXCEPTION_TAKE: &str = "__exception_take";
 
 /// The block that leaves a function with an exception. The dot keeps it apart from ST labels.
 const EXCEPTION_EXIT: &str = "exception.exit";
+
+/// The branch weights that Clang gives `__builtin_expect`: the likely branch counts 2000, the other 1
+const UNLIKELY_WEIGHT: u64 = 1;
+const LIKELY_WEIGHT: u64 = 2000;
 
 /// Defines the flag in the given module, and the slot and the take function if `with_slot` is set,
 /// and returns an index with both globals. Code that only passes exceptions on needs the flag only.
@@ -93,6 +97,17 @@ fn generate_take_function<'ink>(
 pub fn exception_exit_block<'ink>(context: &'ink Context, function: FunctionValue<'ink>) -> BasicBlock<'ink> {
     find_exception_exit_block(function)
         .unwrap_or_else(|| context.append_basic_block(function, EXCEPTION_EXIT))
+}
+
+/// Marks the true branch of a conditional branch as unlikely, so LLVM lays out the code for the false one
+pub fn mark_true_branch_unlikely<'ink>(context: &'ink Context, branch: InstructionValue<'ink>) {
+    let weight_type = context.i32_type();
+    let weights = context.metadata_node(&[
+        context.metadata_string("branch_weights").into(),
+        weight_type.const_int(UNLIKELY_WEIGHT, false).into(),
+        weight_type.const_int(LIKELY_WEIGHT, false).into(),
+    ]);
+    branch.set_metadata(weights, context.get_kind_id("prof")).expect(INTERNAL_LLVM_ERROR);
 }
 
 pub fn find_exception_exit_block(function: FunctionValue<'_>) -> Option<BasicBlock<'_>> {

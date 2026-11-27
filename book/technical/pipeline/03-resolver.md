@@ -226,7 +226,9 @@ While it annotates, the visitor records every type, variable, and callable the u
 
 Codegen checks for an exception only after a call that can end with one. After the visitor annotates an implementation, it records whether the implementation contains a `THROW` and which implementations it calls, found as codegen finds them, also for the hidden calls of range checks. The records of all units are merged with the annotation maps. When the merged map becomes the `AstAnnotations` that codegen receives, it computes the closure: an implementation can throw if it contains a `THROW` or calls an implementation that can throw. The computation starts at every `THROW` and walks the callers, so recursion ends.
 
-The analysis is conservative. A `THROW` counts even if a `TRY` catches it. A call through a method table counts as a call of every method with the same name, or of every function block body. An external POU has no body, so it cannot throw; this also applies to an ST library that a project knows only from declarations marked `{external}`.
+A `THROW` or a call in the `TRY` clause of a statement with a `CATCH` clause is not recorded, because the `CATCH` clause takes every exception from it. A `THROW` in the `CATCH` or `FINALLY` clause, or in a `TRY` clause without `CATCH`, is recorded. The calls in a skipped `TRY` clause still get their check, which branches to `CATCH`; only the callers of the implementation are spared.
+
+The analysis is otherwise conservative. A call through a method table counts as a call of every method with the same name, or of every function block body. An external POU has no body, so it cannot throw; this also applies to an ST library that a project knows only from declarations marked `{external}`.
 
 
 ## Where it lives

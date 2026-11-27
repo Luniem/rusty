@@ -3,12 +3,13 @@
 //!
 //! The resolver records the facts of each implementation of its unit. Once the annotations of all
 //! units are merged, the closure over the calls of the whole project gives the implementations that
-//! can throw. The analysis is conservative: a THROW counts even if a TRY catches it, and an indirect
-//! call counts as a call of every implementation that it can reach.
+//! can throw. A THROW or call in the TRY clause of a statement with a CATCH clause does not count,
+//! because the CATCH clause takes every exception from it. The analysis is otherwise conservative: an
+//! indirect call counts as a call of every implementation that it can reach.
 
 use plc_ast::{
     ast::{AstNode, AstStatement, CallStatement, Implementation},
-    control_statements::ThrowStatement,
+    control_statements::{AstControlStatement, ThrowStatement},
     visitor::{AstVisitor, Walker},
 };
 use rustc_hash::FxHashSet;
@@ -66,6 +67,21 @@ impl AstVisitor for ThrowFactsCollector<'_> {
             self.add_call(&call.operator);
         }
         node.walk(self)
+    }
+
+    fn visit_control_statement(&mut self, stmt: &AstControlStatement, _node: &AstNode) {
+        let AstControlStatement::Try(try_statement) = stmt else { return stmt.walk(self) };
+
+        // Skip the TRY clause if the CATCH clause takes its exceptions
+        if try_statement.catch_block.is_none() {
+            self.visit_statement_list(&try_statement.body);
+        }
+        if let Some(catch_block) = &try_statement.catch_block {
+            self.visit_statement_list(&catch_block.body);
+        }
+        if let Some(finally_block) = &try_statement.finally_block {
+            self.visit_statement_list(finally_block);
+        }
     }
 
     fn visit_call_statement(&mut self, stmt: &CallStatement, _node: &AstNode) {
