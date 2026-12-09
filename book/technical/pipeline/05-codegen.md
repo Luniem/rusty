@@ -377,6 +377,8 @@ Exceptions use explicit propagation: a `THROW` is a few stores and a branch, and
 @__exception        = linkonce_odr thread_local(initialexec) global %EXCEPTION zeroinitializer
 ```
 
+How the target reaches the thread pointer decides the cost of an access. On x86_64, aarch64, and riscv64 Linux, the thread pointer is a register, and the linker turns the access in an executable into a constant offset. A shared library gets the flag `STATIC_TLS`; glibc keeps a reserve of static TLS for such a library, so it can also be loaded with `dlopen`. On 32-bit ARM, the compiler calls `__aeabi_read_tp` for each access, because codegen uses the CPU `generic` without target features. macOS ignores the model and calls the thread-local variable descriptor for each access, and Windows reads the TLS array of the thread through `_tls_index`. A target without an operating system, such as `thumbv7em-none-eabihf`, compiles, but the link needs `__aeabi_read_tp` and a TLS block for each task, which only an RTOS provides.
+
 The statement generator carries the block that handles an exception, like the blocks of `EXIT` and `CONTINUE`. A `THROW` copies its value into the slot, writes the name of the POU and the line of the `THROW` into `sPouName` and `nLine`, sets the flag, and branches to that block. For a `THROW error;` in line 25 of `main` inside a `TRY` with a `CATCH`:
 
 ```llvm
