@@ -6,7 +6,7 @@ use crate::{
         LabelStatement, MultipliedStatement, Pou, PouType, PropertyBlock, RangeStatement, ReferenceAccess,
         ReferenceExpr, UnaryExpression, UserTypeDeclaration, Variable, VariableBlock, VariableBlockType,
     },
-    control_statements::{AstControlStatement, ReturnStatement},
+    control_statements::{AstControlStatement, ReturnStatement, ThrowStatement},
     literals::AstLiteral,
     visitor::{AstVisitor, Walker},
 };
@@ -507,6 +507,27 @@ impl AstVisitor for AstSerializer<'_> {
                 self.push_indent();
                 self.result.push_str("END_CASE");
             }
+            AstControlStatement::Try(try_stmt) => {
+                self.result.push_str("TRY");
+                self.serialize_statement_list(&try_stmt.body);
+                if let Some(catch_block) = &try_stmt.catch_block {
+                    self.push_indent();
+                    self.result.push_str("CATCH");
+                    if let Some(variable) = &catch_block.variable {
+                        self.result.push_str(" (");
+                        variable.walk(self);
+                        self.result.push(')');
+                    }
+                    self.serialize_statement_list(&catch_block.body);
+                }
+                if let Some(finally_block) = &try_stmt.finally_block {
+                    self.push_indent();
+                    self.result.push_str("FINALLY");
+                    self.serialize_statement_list(finally_block);
+                }
+                self.push_indent();
+                self.result.push_str("END_TRY");
+            }
         }
     }
 
@@ -531,6 +552,14 @@ impl AstVisitor for AstSerializer<'_> {
             self.result.push_str(" THEN RETURN; END_IF");
         } else {
             self.result.push_str("RETURN");
+        }
+    }
+
+    fn visit_throw_statement(&mut self, stmt: &ThrowStatement, _node: &AstNode) {
+        self.result.push_str("THROW");
+        if let Some(exception) = &stmt.exception {
+            self.result.push(' ');
+            exception.walk(self);
         }
     }
 
@@ -568,6 +597,7 @@ impl AstVisitor for AstSerializer<'_> {
 mod tests {
     use super::*;
     use crate::ast::AstFactory;
+    use crate::control_statements::{CatchBlock, TryStatement};
     use crate::literals::{AstLiteral, StringValue};
     use plc_source::source_location::SourceLocation;
 
@@ -598,6 +628,29 @@ mod tests {
 
         let result = AstSerializer::format(&call);
         assert_eq!(result, "foo(1, 'two', 3, 'four')");
+    }
+
+    #[test]
+    fn try_statement_with_throw_and_rethrow() {
+        let exception = || {
+            AstFactory::create_member_reference(
+                AstFactory::create_identifier("ex", SourceLocation::undefined(), 0),
+                None,
+                1,
+            )
+        };
+        let throw = AstFactory::create_throw_statement(Some(exception()), SourceLocation::undefined(), 2);
+        let rethrow = AstFactory::create_throw_statement(None, SourceLocation::undefined(), 3);
+        let stmt = TryStatement {
+            body: vec![throw],
+            catch_block: Some(CatchBlock { variable: Some(Box::new(exception())), body: vec![rethrow] }),
+            finally_block: Some(vec![]),
+            end_location: SourceLocation::undefined(),
+        };
+        let node = AstFactory::create_try_statement(stmt, SourceLocation::undefined(), 4);
+
+        let result = AstSerializer::format(&node);
+        assert_eq!(result, "TRY\n    THROW ex\nCATCH (ex)\n    THROW\nFINALLY\nEND_TRY");
     }
 
     #[test]

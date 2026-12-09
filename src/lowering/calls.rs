@@ -502,6 +502,18 @@ impl AstVisitorMut for AggregateTypeLowerer {
                 stmt.condition.walk(self);
                 self.steal_and_walk_list(&mut stmt.body);
             }
+            AstControlStatement::Try(stmt) => {
+                self.steal_and_walk_list(&mut stmt.body);
+                if let Some(catch_block) = &mut stmt.catch_block {
+                    if let Some(variable) = &mut catch_block.variable {
+                        variable.walk(self);
+                    }
+                    self.steal_and_walk_list(&mut catch_block.body);
+                }
+                if let Some(finally_block) = &mut stmt.finally_block {
+                    self.steal_and_walk_list(finally_block);
+                }
+            }
         }
     }
 }

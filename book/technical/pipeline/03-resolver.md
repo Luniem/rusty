@@ -219,7 +219,16 @@ Visualized:
 
 ## Dependencies
 
-While it annotates, the visitor records every type, variable, and callable the unit refers to. It follows a type into its members, an array into its element type, and a pointer into its target. Codegen uses the set to declare in a module only what that module needs, instead of every declaration of the project. For the unit of the walk example above, the set holds the data types `main`, `Buffer`, `INT`, and `DINT`, among others.
+While it annotates, the visitor records every type, variable, and callable the unit refers to. It follows a type into its members, an array into its element type, and a pointer into its target. Codegen uses the set to declare in a module only what that module needs, instead of every declaration of the project. A `TRY` or a `THROW` adds the type `EXCEPTION`, because codegen then needs the [exception state](05-codegen.md#try-and-throw). For the unit of the walk example above, the set holds the data types `main`, `Buffer`, `INT`, and `DINT`, among others.
+
+
+## Implementations that can throw
+
+Codegen checks for an exception only after a call that can end with one. After the visitor annotates an implementation, it records whether the implementation contains a `THROW` and which implementations it calls, found as codegen finds them, also for the hidden calls of range checks. The records of all units are merged with the annotation maps. When the merged map becomes the `AstAnnotations` that codegen receives, it computes the closure: an implementation can throw if it contains a `THROW` or calls an implementation that can throw. The computation starts at every `THROW` and walks the callers, so recursion ends.
+
+A `THROW` or a call in the `TRY` clause of a statement with a `CATCH` clause is not recorded, because the `CATCH` clause takes every exception from it. A `THROW` in the `CATCH` or `FINALLY` clause, or in a `TRY` clause without `CATCH`, is recorded. The calls in a skipped `TRY` clause still get their check, which branches to `CATCH`; only the callers of the implementation are spared.
+
+The analysis is otherwise conservative. A call through a method table counts as a call of every method with the same name, or of every function block body. An external POU has no body, so it cannot throw; this also applies to an ST library that a project knows only from declarations marked `{external}`.
 
 
 ## Where it lives

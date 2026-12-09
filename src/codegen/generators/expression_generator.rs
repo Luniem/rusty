@@ -3,6 +3,7 @@
 use crate::codegen::generators::data_type_generator::get_default_for;
 use inkwell::{
     attributes::AttributeLoc,
+    basic_block::BasicBlock,
     builder::Builder,
     types::{BasicType, BasicTypeEnum, StructType},
     values::{
@@ -36,7 +37,7 @@ use crate::{
         const_expressions::ConstId, ArgumentType, ImplementationIndexEntry, ImplementationType, Index,
         PouIndexEntry, VariableIndexEntry, VariableType,
     },
-    resolver::{AnnotationMap, AstAnnotations, StatementAnnotation},
+    resolver::{exceptions::indirect_call_targets, AnnotationMap, AstAnnotations, StatementAnnotation},
     typesystem::{
         self, DataType, DataTypeInformation, DataTypeInformationProvider, Dimension, StringEncoding, VarArgs,
         DATE_AND_TIME_TYPE, DATE_TYPE, DEFAULT_STRING_LEN, DINT_TYPE, LONG_DATE_AND_TIME_TYPE,
@@ -45,6 +46,7 @@ use crate::{
 };
 
 use super::{
+    exception_generator::{exception_exit_block, mark_true_branch_unlikely, EXCEPTION_FLAG},
     llvm::Llvm,
     pou_generator::{
         for_each_int_extension_attr_loc, int_extension_attribute, target_uses_int_extension_attrs,
@@ -71,6 +73,9 @@ pub struct ExpressionCodeGenerator<'a, 'b> {
 
     // the function on how to obtain the the length to use for the string
     string_len_provider: fn(type_length_declaration: usize, actual_length: usize) -> usize,
+
+    /// the block to jump to when a call ends with an exception; `None` leaves the function
+    pub exception_target: Option<BasicBlock<'a>>,
 }
 
 /// context information to generate a parameter
@@ -164,6 +169,7 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
             temp_variable_prefix: "load_".to_string(),
             temp_variable_suffix: "".to_string(),
             string_len_provider: |_, actual_length| actual_length, //when generating string-literals in a body, use the actual length
+            exception_target: None,
         }
     }
 
@@ -190,6 +196,7 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
             temp_variable_prefix: "load_".to_string(),
             temp_variable_suffix: "".to_string(),
             string_len_provider: |type_length_declaration, _| type_length_declaration, //when generating string-literals in declarations, use the declared length
+            exception_target: None,
         }
     }
 
@@ -578,6 +585,9 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
         // call to its location within the GOT, which should contain a function pointer.
         // First get the function type so our function pointer can have the correct type.
         let call = self.llvm.builder.build_call(function, &arguments_list, "call")?;
+        if self.annotations.can_throw(implementation_name) {
+            self.generate_exception_check(operator)?;
+        }
 
         self.apply_int_extension_attrs_to_call(call, pou, &parameters_list, &arguments_list);
 
@@ -757,6 +767,10 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
             .builder
             .build_indirect_call(function_type, function_pointer_value, &arguments_llvm, "fnptr_call")
             .map_err(CodegenError::from)?;
+        let targets = indirect_call_targets(self.index, qualified_pou_name);
+        if targets.iter().any(|it| self.annotations.can_throw(it)) {
+            self.generate_exception_check(operator)?;
+        }
 
         let value = match call.try_as_basic_value() {
             ValueKind::Basic(value) => value,
@@ -775,6 +789,31 @@ impl<'ink, 'b> ExpressionCodeGenerator<'ink, 'b> {
         }
 
         Ok(ExpressionValue::RValue(value))
+    }
+
+    /// Branches to the exception target if the call before ended with an exception, so the rest of
+    /// the expression, such as the copies of the outputs, does not run
+    fn generate_exception_check(&self, operator: &AstNode) -> Result<(), CodegenError> {
+        let function = self.get_function_context(operator)?.function;
+        let flag = self.llvm_index.find_global_value(EXCEPTION_FLAG).ok_or_else(|| {
+            CodegenError::new(format!("{EXCEPTION_FLAG} is not declared in this module"), operator)
+        })?;
+        let (builder, context) = (&self.llvm.builder, self.llvm.context);
+        let flag_type = context.i8_type();
+        let flag_value = builder.build_load(flag_type, flag.as_pointer_value(), "exception_active")?;
+        let is_active = builder.build_int_compare(
+            IntPredicate::NE,
+            flag_value.into_int_value(),
+            flag_type.const_zero(),
+            "has_exception",
+        )?;
+        let target = self.exception_target.unwrap_or_else(|| exception_exit_block(context, function));
+        let current_block = builder.get_insert_block().expect(INTERNAL_LLVM_ERROR);
+        let continue_block = context.insert_basic_block_after(current_block, "call_continue");
+        let branch = builder.build_conditional_branch(is_active, target, continue_block)?;
+        mark_true_branch_unlikely(context, branch);
+        builder.position_at_end(continue_block);
+        Ok(())
     }
 
     /// copies the output values to the assigned output variables

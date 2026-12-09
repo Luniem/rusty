@@ -1,6 +1,7 @@
 // Copyright (c) 2020 Ghaith Hachem and Mathias Rieder
 
 use super::{
+    exception_generator::find_exception_exit_block,
     expression_generator::ExpressionCodeGenerator,
     llvm::{GlobalValueExt, Llvm},
     statement_generator::{FunctionContext, StatementCodeGenerator},
@@ -605,6 +606,12 @@ impl<'ink, 'cg> PouGenerator<'ink, 'cg> {
             //TODO the return statement should be lowered
             debug.set_debug_location(&self.llvm, &function_context, &implementation.end_location);
             statement_gen.generate_return_statement()?;
+
+            // An exception leaves the function like its end does
+            if let Some(exit) = find_exception_exit_block(current_function) {
+                self.llvm.builder.position_at_end(exit);
+                statement_gen.generate_return_statement()?;
+            }
         }
 
         Ok(())

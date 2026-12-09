@@ -368,6 +368,74 @@ continue:
 
 `FOR`, `WHILE`, and `REPEAT` all arrive as `WHILE TRUE` loops from the [loop desugarer](../participants/01-loop-desugar.md), with the exit conditions as ordinary `IF ... EXIT` statements in the body. Codegen emits only the skeleton, a `while_body` block that branches back to itself and a `continue` block after it; `EXIT` and `CONTINUE` become jumps to those two blocks.
 
+### `TRY` and `THROW`
+
+Exceptions use explicit propagation: a `THROW` is a few stores and a branch, and there is no unwinder or runtime library. Two globals hold the state, a flag that is set while an exception propagates and a slot that holds the exception. Each task runs on a thread of its own, so both are thread-local. The initial-exec model makes an access a fixed offset from the thread pointer, also in a shared library, without allocation. Codegen defines both in a module whose dependency set holds `EXCEPTION`, and only the flag in a module that only passes exceptions on. Every such module defines them as `linkonce_odr`, so the linker keeps one copy:
+
+```llvm
+@__exception_active = linkonce_odr thread_local(initialexec) global i8 0
+@__exception        = linkonce_odr thread_local(initialexec) global %EXCEPTION zeroinitializer
+```
+
+How the target reaches the thread pointer decides the cost of an access. On x86_64, aarch64, and riscv64 Linux, the thread pointer is a register, and the linker turns the access in an executable into a constant offset. A shared library gets the flag `STATIC_TLS`; glibc keeps a reserve of static TLS for such a library, so it can also be loaded with `dlopen`. On 32-bit ARM, the compiler calls `__aeabi_read_tp` for each access, because codegen uses the CPU `generic` without target features. macOS ignores the model and calls the thread-local variable descriptor for each access, and Windows reads the TLS array of the thread through `_tls_index`. A target without an operating system, such as `thumbv7em-none-eabihf`, compiles, but the link needs `__aeabi_read_tp` and a TLS block for each task, which only an RTOS provides.
+
+The statement generator carries the block that handles an exception, like the blocks of `EXIT` and `CONTINUE`. A `THROW` copies its value into the slot, writes the name of the POU and the line of the `THROW` into `sPouName` and `nLine`, sets the flag, and branches to that block. For a `THROW error;` in line 25 of `main` inside a `TRY` with a `CATCH`:
+
+```llvm
+call void @llvm.memcpy.p0.p0.i64(ptr align 1 @__exception, ptr align 1 %error, i64 ...)            ; copy error into the slot
+store [65 x i8] c"main\00...", ptr getelementptr inbounds nuw (%EXCEPTION, ptr @__exception, i32 0, i32 2)   ; sPouName
+store i32 25, ptr getelementptr inbounds nuw (%EXCEPTION, ptr @__exception, i32 0, i32 3)          ; nLine
+store i8 1, ptr @__exception_active                                                                ; set the flag
+br label %catch                                                                                    ; to the handler
+```
+
+`TRY` creates a `catch` block, a `finally_exception` block, and a `try_continue` block after the statement, for the clauses that exist. In the `TRY` clause, an exception branches to `catch`, or to `finally_exception` without a `CATCH`. The `catch` block moves the exception from the slot into a local copy, clears the flag, and copies the exception into the catch variable. In the `CATCH` clause, an exception branches to `finally_exception`, or to the enclosing handler without a `FINALLY`. A `THROW` without a value copies the local copy back into the slot, so the location of the first `THROW` stays.
+
+The `FINALLY` clause is generated once for each way into it, as the [destructor calls](../participants/06-init.md) at each exit are: after `TRY`, after `CATCH`, in `finally_exception`, and before each `RETURN` that leaves the statement. That block keeps the pending exception in the local copy while the clause runs, copies it back, sets the flag again, and branches to the enclosing handler. A `THROW` in the clause branches to the enclosing handler directly, so its exception replaces the pending one.
+
+Outside of every `TRY`, the handler is an `exception.exit` block that returns from the function like its end does. Codegen creates it empty on first use, and the POU generator adds the return after the body, so a POU that cannot throw has none. The dot in the name keeps it apart from the blocks of labels. The flag stays set after the return, and the caller tests it.
+
+The expression generator receives the handler from the statement generator. Directly after a call of a POU that [can throw](03-resolver.md#implementations-that-can-throw), it loads the flag and branches to the handler; the rest of the expression goes into a new block. The check comes before a function block copies its outputs, and a call that throws does not finish its statement, so `middle := fail(code) + 10;` neither adds nor assigns:
+
+```llvm
+  %call = call i32 @fail(i32 %load_code)
+  %exception_active = load i8, ptr @__exception_active                    ; read the flag
+  %has_exception = icmp ne i8 %exception_active, 0
+  br i1 %has_exception, label %exception.exit, label %call_continue, !prof !1   ; to the handler, or on
+
+call_continue:
+  %tmpVar = add i32 %call, 10
+  store i32 %tmpVar, ptr %middle
+```
+
+The `!prof` metadata `!{!"branch_weights", i32 1, i32 2000}` marks the branch to the handler as unlikely, with the weights that Clang gives `__builtin_expect`. LLVM then puts the handler out of the straight-line path of the normal case.
+
+A call through a method table gets the check if one of the implementations it can reach can throw. A call of a POU that cannot throw gets no check, so code without exceptions is generated as before. The check can split a block in the middle of an expression, so a generator that adds an instruction to an earlier block, such as the `switch` of `CASE` and of `MUX`, takes that block after it generates the selector.
+
+Validation forbids `RETURN`, `EXIT`, and `CONTINUE` that leave a `TRY` statement with a `FINALLY` clause, except for the `TRY` statement around a body that the [init participant](../participants/06-init.md) creates for destructor calls. For that case, the statement generator also carries the enclosing `FINALLY` clauses, each with the handlers outside of its statement. A `RETURN` generates a copy of each of them, innermost first, and then the return.
+
+An exception that leaves code that C calls, such as a program, leaves the flag set. A module that defines the slot also defines `int __exception_take(EXCEPTION *target)`, which reads and clears the flag and copies a pending exception. The runtime calls it after each cycle. Nothing in the module calls it, so it is `weak_odr` and not `linkonce_odr`, which the optimizer could delete:
+
+```llvm
+define weak_odr i32 @__exception_take(ptr %0) {
+entry:
+  %active = load i8, ptr @__exception_active                     ; read the flag
+  store i8 0, ptr @__exception_active                            ; and clear it
+  %pending = icmp ne i8 %active, 0
+  %has_target = icmp ne ptr %0, null
+  %copy_exception = and i1 %pending, %has_target
+  br i1 %copy_exception, label %copy, label %done
+
+copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %0, ptr align 1 @__exception, i64 ...)   ; copy the exception
+  br label %done
+
+done:
+  %result = zext i1 %pending to i32                              ; 1 if an exception was pending
+  ret i32 %result
+}
+```
+
 
 ## Initialization
 

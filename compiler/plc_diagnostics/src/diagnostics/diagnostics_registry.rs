@@ -268,6 +268,11 @@ lazy_static! {
         E164,   Warning,    include_str!("./error_codes/E164.md"),  // Implicit conversion between time or date and other types
         E165,   Warning,    include_str!("./error_codes/E165.md"),  // Implicit conversion between BOOL and numbers
         E166,   Warning,    include_str!("./error_codes/E166.md"),  // Unexpected signature of FB_EXIT with bInCopyCode
+        E167,   Error,      include_str!("./error_codes/E167.md"),  // TRY without CATCH or FINALLY
+        E168,   Error,      include_str!("./error_codes/E168.md"),  // THROW without an exception outside of CATCH
+        E169,   Error,      include_str!("./error_codes/E169.md"),  // Exception value is not of type EXCEPTION
+        E170,   Error,      include_str!("./error_codes/E170.md"),  // Jump out of a TRY statement with FINALLY
+        E171,   Warning,    include_str!("./error_codes/E171.md"),  // Reserved exception code
     );
 }
 

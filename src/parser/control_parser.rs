@@ -1,6 +1,9 @@
 use plc_ast::{
     ast::{AstFactory, AstNode, AstStatement},
-    control_statements::{CaseStatement, ConditionalBlock, ForLoopStatement, IfStatement, LoopStatement},
+    control_statements::{
+        CaseStatement, CatchBlock, ConditionalBlock, ForLoopStatement, IfStatement, LoopStatement,
+        TryStatement,
+    },
 };
 use plc_diagnostics::diagnostics::Diagnostic;
 
@@ -24,6 +27,8 @@ pub fn parse_control_statement(lexer: &mut ParseSession) -> AstNode {
         KeywordReturn => parse_return_statement(lexer),
         KeywordContinue => parse_continue_statement(lexer),
         KeywordExit => parse_exit_statement(lexer),
+        KeywordTry => parse_try_statement(lexer),
+        KeywordThrow => parse_throw_statement(lexer),
         _ => parse_statement(lexer),
     }
 }
@@ -44,6 +49,61 @@ fn parse_continue_statement(lexer: &mut ParseSession) -> AstNode {
     let location = lexer.location();
     lexer.advance();
     AstFactory::create_continue_statement(location, lexer.next_id())
+}
+
+fn parse_throw_statement(lexer: &mut ParseSession) -> AstNode {
+    let start = lexer.location();
+    lexer.advance(); // THROW
+
+    let exception = parse_any_in_region(lexer, vec![KeywordSemicolon], |lexer| {
+        (!lexer.closes_open_region(&lexer.token)).then(|| parse_expression(lexer))
+    });
+
+    let location = exception.as_ref().map_or_else(|| start.clone(), |it| start.span(&it.location));
+    AstFactory::create_throw_statement(exception, location, lexer.next_id())
+}
+
+fn parse_try_statement(lexer: &mut ParseSession) -> AstNode {
+    let start = lexer.range().start;
+    lexer.advance(); // TRY
+
+    let body = parse_body_in_region(lexer, vec![KeywordEndTry, KeywordCatch, KeywordFinally]);
+
+    let catch_block = (lexer.last_token == KeywordCatch).then(|| {
+        let variable = (lexer.token == KeywordParensOpen).then(|| {
+            lexer.advance(); // (
+            Box::new(parse_any_in_region(lexer, vec![KeywordParensClose], parse_catch_variable))
+        });
+        let body = parse_body_in_region(lexer, vec![KeywordEndTry, KeywordFinally]);
+        CatchBlock { variable, body }
+    });
+
+    let finally_block =
+        (lexer.last_token == KeywordFinally).then(|| parse_body_in_region(lexer, vec![KeywordEndTry]));
+
+    let stmt = TryStatement { body, catch_block, finally_block, end_location: lexer.last_location() };
+    AstFactory::create_try_statement(
+        stmt,
+        lexer.source_range_factory.create_range(start..lexer.last_range.end),
+        lexer.next_id(),
+    )
+}
+
+/// The caught exception is written into the catch variable, so a call cannot take its place.
+fn parse_catch_variable(lexer: &mut ParseSession) -> AstNode {
+    let start = lexer.range().start;
+    let variable = parse_reference(lexer);
+    if variable.is_call() {
+        let range = start..lexer.last_range.end;
+        let expression = lexer.slice_region(range.clone()).to_string();
+        let location = lexer.source_range_factory.create_range(range);
+        lexer.accept_diagnostic(
+            Diagnostic::new(format!("Expression {expression} is not assignable."))
+                .with_error_code("E050")
+                .with_location(location),
+        );
+    }
+    variable
 }
 
 fn parse_if_statement(lexer: &mut ParseSession) -> AstNode {

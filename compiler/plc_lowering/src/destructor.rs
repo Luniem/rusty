@@ -27,6 +27,8 @@
 //! - Local variables of functions and methods, `VAR_TEMP` variables of every POU, and the return
 //!   value of a function are constructed on each call. Their destructors are called on each path
 //!   that leaves the body: before every `RETURN` and at the end.
+//! - If an exception can leave the body, the body is wrapped in `TRY ... FINALLY <destructor calls>
+//!   END_TRY` instead, which runs the calls at the end, on `RETURN`, and on an exception.
 //!
 //! ## Linkage behavior
 //!
@@ -40,6 +42,7 @@ use plc::{
     lowering::helper::{
         create_call_statement, create_member_reference, get_unit_name, new_destructor, new_unit_destructor,
     },
+    resolver::AstAnnotations,
     typesystem::DataTypeInformation,
 };
 use plc_ast::{
@@ -47,7 +50,7 @@ use plc_ast::{
         AstFactory, AstNode, AstStatement, CompilationUnit, DataType, Implementation, LinkageType, Pou,
         UserTypeDeclaration, VariableBlock,
     },
-    control_statements::ReturnStatement,
+    control_statements::{ReturnStatement, TryStatement},
     mut_visitor::AstVisitorMut,
     provider::IdProvider,
 };
@@ -88,7 +91,11 @@ impl Destructor {
 
     /// Adds a destructor for each POU and type of the unit that needs one, a destructor for the
     /// unit itself, and the destructor calls for stack variables to each body
-    pub fn apply_destruction(&self, mut unit: CompilationUnit) -> CompilationUnit {
+    pub fn apply_destruction(
+        &self,
+        mut unit: CompilationUnit,
+        annotations: &AstAnnotations,
+    ) -> CompilationUnit {
         // Destructors of the POUs and types in this unit
         let mut destructors = vec![];
         destructors.extend(unit.pous.iter().filter_map(|pou| self.create_pou_destructor(pou)));
@@ -102,8 +109,13 @@ impl Destructor {
             let variables = self.collect_stack_variables(pou);
             let implementation = unit.implementations.iter_mut().find(|it| it.name == pou.name);
             if let Some(implementation) = implementation.filter(|_| !variables.is_empty()) {
-                ExitPathLowerer { id_provider: self.id_provider.clone(), variables: &variables }
-                    .lower(implementation);
+                let mut lowerer =
+                    ExitPathLowerer { id_provider: self.id_provider.clone(), variables: &variables };
+                if annotations.can_throw(&implementation.name) {
+                    lowerer.wrap(implementation);
+                } else {
+                    lowerer.lower(implementation);
+                }
             }
         }
 
@@ -352,6 +364,20 @@ impl ExitPathLowerer<'_> {
         self.visit_statement_list(&mut implementation.statements);
         let mut calls = self.create_destructor_calls();
         implementation.statements.append(&mut calls);
+    }
+
+    /// Wraps the body in a TRY statement whose FINALLY clause holds the destructor calls. The internal
+    /// location tells validation that RETURN may leave this TRY statement.
+    fn wrap(&mut self, implementation: &mut Implementation) {
+        let try_statement = TryStatement {
+            body: std::mem::take(&mut implementation.statements),
+            catch_block: None,
+            finally_block: Some(self.create_destructor_calls()),
+            end_location: SourceLocation::internal(),
+        };
+        let id = self.id_provider.next_id();
+        implementation.statements =
+            vec![AstFactory::create_try_statement(try_statement, SourceLocation::internal(), id)];
     }
 
     /// Creates the destructor calls for the stack variables, with new nodes for each call site

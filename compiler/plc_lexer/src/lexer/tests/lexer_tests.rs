@@ -525,6 +525,32 @@ fn case_statement() {
 }
 
 #[test]
+fn try_statement() {
+    let mut lexer = lex(r"
+        TRY CATCH FINALLY END_TRY THROW
+        ");
+
+    assert_eq!(lexer.token, KeywordTry);
+    lexer.advance();
+    assert_eq!(lexer.token, KeywordCatch);
+    lexer.advance();
+    assert_eq!(lexer.token, KeywordFinally);
+    lexer.advance();
+    assert_eq!(lexer.token, KeywordEndTry);
+    lexer.advance();
+    assert_eq!(lexer.token, KeywordThrow);
+}
+
+#[test]
+fn finally_and_final_are_different_keywords() {
+    let mut lexer = lex("FINAL FINALLY FINALLY_DONE");
+
+    assert!(lexer.try_consume(KeywordFinal));
+    assert!(lexer.try_consume(KeywordFinally));
+    assert!(lexer.try_consume(Identifier));
+}
+
+#[test]
 fn dot_statements() {
     let mut lexer = lex(r"... .. .");
 
@@ -816,6 +842,7 @@ fn lowercase_keywords_accepted() {
         for to by do end_for endfor
         while end_while endwhile repeat until endrepeat end_repeat
         case return exit continue array string wstring
+        try catch finally end_try throw
         of endcase end_case mod and or xor not true false
         d#1-2-3 date#1-2-3 dt#1-2-3-1:2:3 date_and_time#1-2-3-1:2:3 tod#1:2:3 time_of_day#1:2:3 time#1s t#1s null refto pointer ref_to
         "###);

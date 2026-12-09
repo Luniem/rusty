@@ -153,7 +153,6 @@ lazy_static! {
                     let builder = &llvm.builder;
 
                     let function_context = generator.get_function_context(params.first().expect("Param 0 exists"))?;
-                    let insert_block = builder.get_insert_block().expect("Builder should have a block at this point");
 
                     //Generate an access from the first param
                     if let (&[k], params) = params.split_at(1) {
@@ -164,6 +163,8 @@ lazy_static! {
                         let result_type = generator.llvm_index.get_associated_type(type_hint.get_name())?;
                         let result_var = generator.llvm.create_local_variable("", &result_type)?;
                         let k = generator.generate_expression(extract_actual_parameter(k))?;
+                        // A call in k can end the current block, so the switch goes into the block after it
+                        let insert_block = builder.get_insert_block().expect("Builder should have a block at this point");
 
                         let mut blocks = vec![];
                         for it in params.iter() {
@@ -1512,7 +1513,9 @@ impl BuiltIn {
 }
 
 pub fn parse_built_ins(id_provider: IdProvider) -> CompilationUnit {
-    let src = BUILTIN.values().map(|it| it.decl).collect::<Vec<&str>>().join(" ");
+    let mut decls = BUILTIN.values().map(|it| it.decl).collect::<Vec<&str>>();
+    decls.push(include_str!("builtins/EXCEPTION.pli"));
+    let src = decls.join(" ");
     let mut unit = parser::parse(
         lexer::lex_with_ids(&src, id_provider.clone(), SourceLocationFactory::internal(&src)),
         LinkageType::BuiltIn,

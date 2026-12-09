@@ -92,6 +92,9 @@ pub const WSTRING_TYPE: &str = "WSTRING";
 pub const CHAR_TYPE: &str = "CHAR";
 pub const WCHAR_TYPE: &str = "WCHAR";
 pub const VOID_TYPE: &str = "VOID";
+pub const EXCEPTION_TYPE: &str = "EXCEPTION";
+/// The qualified name of the code of an exception; negative codes are reserved for the compiler and runtime
+pub const EXCEPTION_CODE_MEMBER: &str = "EXCEPTION.nCode";
 pub const VOID_INTERNAL_NAME: &str = "__VOID";
 pub const __VLA_TYPE: &str = "__VLA";
 

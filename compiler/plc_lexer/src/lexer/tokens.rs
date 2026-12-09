@@ -286,6 +286,21 @@ pub enum Token {
     #[token("CONTINUE", ignore(case))]
     KeywordContinue,
 
+    #[token("TRY", ignore(case))]
+    KeywordTry,
+
+    #[token("CATCH", ignore(case))]
+    KeywordCatch,
+
+    #[token("FINALLY", ignore(case))]
+    KeywordFinally,
+
+    #[token("END_TRY", ignore(case))]
+    KeywordEndTry,
+
+    #[token("THROW", ignore(case))]
+    KeywordThrow,
+
     #[token("POINTER", ignore(case))]
     KeywordPointer,
 

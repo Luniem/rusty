@@ -296,6 +296,38 @@ ar crs libst.a st.o
 ```
 
 
+## Exceptions
+
+An [exception](../language/control-flow.md#try-and-throw) cannot pass into C code. When a program, or any other POU that C calls, ends with an exception, the call returns normally, and the exception stays pending on the calling thread. Take it after the call:
+
+```c
+typedef struct {
+    int32_t nCode;
+    char sMessage[81];
+    char sPouName[65];
+    uint32_t nLine;
+} EXCEPTION;
+
+int __exception_take(EXCEPTION *target);
+```
+
+`__exception_take` returns 1 if an exception is pending and 0 if not. It copies a pending exception into `*target`, unless `target` is `NULL`, and clears it. A runtime that runs a program once per cycle calls it after each cycle and decides what to do, for example stop the task or log the exception:
+
+```c
+EXCEPTION exception;
+mainProgram(&mainProgram_instance);
+if (__exception_take(&exception)) {
+    printf("%s, line %u: %d %s\n", exception.sPouName, exception.nLine, exception.nCode, exception.sMessage);
+}
+```
+
+A negative `nCode` marks an error that the compiler or the runtime raised; codes of 0 or more come from user code.
+
+Take a pending exception before the next call into Structured Text on the same thread. Otherwise the next call that can throw sees the old exception and ends early. Each thread has its own pending exception, so a task sees only its own. The state uses the initial-exec TLS model, also in a shared library loaded with `dlopen`.
+
+A binary that never throws has no `__exception_take`. A runtime that loads the application with `dlopen` can therefore treat a missing symbol as "no exceptions". The header generator does not write these declarations yet.
+
+
 ## What's next
 
 You do not have to write these declarations by hand. The [next chapter](headers.md) makes the compiler generate them.

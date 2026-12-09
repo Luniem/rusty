@@ -16,7 +16,7 @@ use plc_ast::{
         DataTypeDeclaration, DirectAccessType, Identifier, Interface, JumpStatement, Operator, Pou, PouType,
         ReferenceAccess, ReferenceExpr, TypeNature, UserTypeDeclaration, Variable,
     },
-    control_statements::{AstControlStatement, ReturnStatement},
+    control_statements::{AstControlStatement, ReturnStatement, ThrowStatement},
     literals::{Array, AstLiteral, StringValue},
     provider::IdProvider,
     try_from,
@@ -24,6 +24,7 @@ use plc_ast::{
 use plc_source::source_location::SourceLocation;
 use plc_util::convention::internal_type_name;
 
+use self::exceptions::{find_throwing_implementations, ThrowFacts};
 use crate::typesystem::VOID_INTERNAL_NAME;
 use crate::{
     builtins::{self, BuiltIn},
@@ -31,7 +32,7 @@ use crate::{
     typesystem::{
         self, get_bigger_type, get_date_time_arithmetic, DataTypeInformation, DateTimeArithmetic,
         InternalType, StringEncoding, StructSource, BOOL_TYPE, BYTE_TYPE, DATE_AND_TIME_TYPE, DATE_TYPE,
-        DINT_SIZE, DINT_TYPE, DWORD_TYPE, LINT_TYPE, LONG_DATE_AND_TIME_TYPE, LONG_DATE_TYPE,
+        DINT_SIZE, DINT_TYPE, DWORD_TYPE, EXCEPTION_TYPE, LINT_TYPE, LONG_DATE_AND_TIME_TYPE, LONG_DATE_TYPE,
         LONG_TIME_OF_DAY_TYPE, LONG_TIME_TYPE, LREAL_TYPE, LWORD_TYPE, REAL_TYPE, TIME_OF_DAY_TYPE,
         TIME_TYPE, VOID_TYPE, WORD_TYPE,
     },
@@ -42,6 +43,7 @@ use crate::{
 };
 
 pub mod const_evaluator;
+pub mod exceptions;
 pub mod generics;
 
 #[cfg(test)]
@@ -1182,6 +1184,9 @@ pub struct AstAnnotations {
     bool_id: AstId,
 
     bool_annotation: StatementAnnotation,
+
+    /// the lowercase names of the implementations that can throw
+    throwing_implementations: FxHashSet<String>,
 }
 
 impl AnnotationMap for AstAnnotations {
@@ -1215,12 +1220,24 @@ impl AnnotationMap for AstAnnotations {
 
     fn import(&mut self, other: AnnotationMapImpl) {
         self.annotation_map.import(other);
+        self.throwing_implementations = find_throwing_implementations(&self.annotation_map.throw_facts);
     }
 }
 
 impl AstAnnotations {
     pub fn new(annotation_map: AnnotationMapImpl, bool_id: AstId) -> Self {
-        AstAnnotations { annotation_map, bool_id, bool_annotation: StatementAnnotation::value(BOOL_TYPE) }
+        let throwing_implementations = find_throwing_implementations(&annotation_map.throw_facts);
+        AstAnnotations {
+            annotation_map,
+            bool_id,
+            bool_annotation: StatementAnnotation::value(BOOL_TYPE),
+            throwing_implementations,
+        }
+    }
+
+    /// Returns true if an exception can leave the given implementation
+    pub fn can_throw(&self, implementation: &str) -> bool {
+        self.throwing_implementations.contains(&implementation.to_lowercase())
     }
 
     pub fn get_bool_id(&self) -> AstId {
@@ -1254,6 +1271,9 @@ pub struct AnnotationMapImpl {
     /// x := 10; // a call to `CheckRangeUnsigned` is maped to `10`
     hidden_function_calls: FxIndexMap<AstId, AstNode>,
 
+    /// maps the lowercase name of an implementation to what can make it throw
+    throw_facts: FxIndexMap<String, ThrowFacts>,
+
     // An index of newly created types
     pub new_index: Index,
 }
@@ -1269,6 +1289,7 @@ impl AnnotationMapImpl {
         self.type_hint_map.extend(other.type_hint_map);
         self.generic_nature_map.extend(other.generic_nature_map);
         self.hidden_function_calls.extend(other.hidden_function_calls);
+        self.throw_facts.extend(other.throw_facts);
         self.new_index.import(other.new_index);
     }
 
@@ -1396,6 +1417,10 @@ impl<'i> TypeAnnotator<'i> {
         for i in &unit.implementations {
             visitor.dependencies.extend(visitor.get_datatype_dependencies(&i.name, FxIndexSet::default()));
             i.statements.iter().for_each(|s| visitor.visit_statement(&body_ctx.with_pou(i.name.as_str()), s));
+            let facts = ThrowFacts::collect(index, &visitor.annotation_map, i);
+            if !facts.is_empty() {
+                visitor.annotation_map.throw_facts.insert(i.name.to_lowercase(), facts);
+            }
         }
 
         for config_variable in &unit.var_config {
@@ -2001,6 +2026,12 @@ impl<'i> TypeAnnotator<'i> {
         }
     }
 
+    /// Code that throws or catches needs the exception type for the slot that holds the exception
+    fn add_exception_dependencies(&mut self) {
+        let dependencies = self.get_datatype_dependencies(EXCEPTION_TYPE, FxIndexSet::default());
+        self.dependencies.extend(dependencies);
+    }
+
     fn get_datatype_dependencies(
         &self,
         datatype_name: &str,
@@ -2165,6 +2196,19 @@ impl<'i> TypeAnnotator<'i> {
                             b.body.iter().for_each(|s| self.visit_statement(ctx, s));
                         });
                         stmt.else_block.iter().for_each(|s| self.visit_statement(ctx, s));
+                    }
+                    AstControlStatement::Try(stmt) => {
+                        self.add_exception_dependencies();
+                        stmt.body.iter().for_each(|s| self.visit_statement(ctx, s));
+                        if let Some(catch_block) = &stmt.catch_block {
+                            if let Some(variable) = &catch_block.variable {
+                                self.visit_statement(ctx, variable);
+                            }
+                            catch_block.body.iter().for_each(|s| self.visit_statement(ctx, s));
+                        }
+                        if let Some(finally_block) = &stmt.finally_block {
+                            finally_block.iter().for_each(|s| self.visit_statement(ctx, s));
+                        }
                     }
                 }
             }
@@ -2459,6 +2503,12 @@ impl<'i> TypeAnnotator<'i> {
             AstStatement::ReturnStatement(ReturnStatement { condition }) => {
                 if let Some(condition) = condition {
                     self.visit_statement(ctx, condition)
+                }
+            }
+            AstStatement::ThrowStatement(ThrowStatement { exception }) => {
+                self.add_exception_dependencies();
+                if let Some(exception) = exception {
+                    self.visit_statement(ctx, exception)
                 }
             }
             AstStatement::LabelStatement(..) => {

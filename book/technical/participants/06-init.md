@@ -204,6 +204,28 @@ The variables that are constructed at the start of each call are destructed on e
  END_FUNCTION
 ```
 
+An exception that ends the body would skip these calls. For a body that [can throw](../pipeline/03-resolver.md#implementations-that-can-throw), the participant therefore wraps the body instead, and inserts nothing before `RETURN`:
+
+```diff
+ FUNCTION work: DINT
+     VAR
+         connection: Connection;
+     END_VAR
+
++    TRY
++        Connection__ctor(connection);
+         IF failed THEN
+             RETURN;
+         END_IF
+         Send(connection);
++    FINALLY
++        Connection__dtor(connection);
++    END_TRY
+ END_FUNCTION
+```
+
+The `FINALLY` clause runs at the end, on `RETURN`, and on an exception. While it runs, codegen keeps a pending exception aside and clears the flag, so `FB_EXIT` can call other POUs; an exception in `FB_EXIT` replaces the pending one and skips the remaining calls. The constructor calls are part of the body, so an exception in an `FB_INIT` also runs the `FB_EXIT` of an instance whose constructor has not run yet; that instance still has its initial values. The `TRY` statement has an internal location, which tells validation that `RETURN` may leave it. A body that cannot throw keeps the calls before `RETURN`, so its code does not change.
+
 Outputs and `VAR_IN_OUT` variables of a function or method are storage of the caller and get no destructor call, and an input that is passed by value is a plain copy that was not constructed. The body of an action runs with the instance of its POU and gets no calls of its own.
 
 Destructors follow the linkage rules of constructors. For an external or included type that needs cleanup, the participant declares the destructor without a body, and `--generate-external-constructors` generates the bodies for `{external}` items.

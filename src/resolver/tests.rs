@@ -1,4 +1,5 @@
 mod const_resolver_tests;
+mod exception_analysis_tests;
 mod fnptr;
 mod lowering;
 mod resolve_and_lower_init_functions;
