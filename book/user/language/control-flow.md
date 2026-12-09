@@ -167,6 +167,10 @@ PROGRAM Tank
 END_PROGRAM
 ```
 
+`THROW` cuts a POU name of more than 64 characters, such as the qualified name of a method, to 64 characters.
+
+Use codes of 0 or more. Negative codes are reserved for errors that the compiler and the runtime raise, so a handler can tell both kinds apart with `nCode < 0`. A literal or a constant below 0 that is assigned to `nCode` gets a warning (E171); a code that is only known at runtime is not checked.
+
 An exception in the `TRY` clause skips the rest of it. `CATCH` copies the exception into the variable in parentheses and runs its block. The variable must be of type `EXCEPTION` and can be any target of an assignment, such as an array element. Leave out the parentheses if you do not need the exception. `FINALLY` runs after the `TRY` clause, after the `CATCH` clause, and also when an exception leaves the statement. A `TRY` needs at least one of `CATCH` and `FINALLY`.
 
 An exception leaves a `TRY` statement when it has no `CATCH`, when the `CATCH` clause throws, or when the `FINALLY` clause throws, which replaces the pending exception. The enclosing `TRY` statement handles it next. Inside `CATCH`, `THROW;` without a value passes the caught exception on unchanged, with its original POU and line.

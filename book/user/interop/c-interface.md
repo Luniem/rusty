@@ -321,6 +321,8 @@ if (__exception_take(&exception)) {
 }
 ```
 
+A negative `nCode` marks an error that the compiler or the runtime raised; codes of 0 or more come from user code.
+
 Take a pending exception before the next call into Structured Text on the same thread. Otherwise the next call that can throw sees the old exception and ends early. Each thread has its own pending exception, so a task sees only its own. The state uses the initial-exec TLS model, also in a shared library loaded with `dlopen`.
 
 A binary that never throws has no `__exception_take`. A runtime that loads the application with `dlopen` can therefore treat a missing symbol as "no exceptions". The header generator does not write these declarations yet.

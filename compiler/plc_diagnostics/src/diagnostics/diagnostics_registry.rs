@@ -272,6 +272,7 @@ lazy_static! {
         E168,   Error,      include_str!("./error_codes/E168.md"),  // THROW without an exception outside of CATCH
         E169,   Error,      include_str!("./error_codes/E169.md"),  // Exception value is not of type EXCEPTION
         E170,   Error,      include_str!("./error_codes/E170.md"),  // Jump out of a TRY statement with FINALLY
+        E171,   Warning,    include_str!("./error_codes/E171.md"),  // Reserved exception code
     );
 }
 

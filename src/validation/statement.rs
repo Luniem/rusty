@@ -24,7 +24,7 @@ use super::{
     ValidationContext, Validator, Validators,
 };
 use crate::index::ImplementationType;
-use crate::typesystem::{EXCEPTION_TYPE, VOID_TYPE};
+use crate::typesystem::{EXCEPTION_CODE_MEMBER, EXCEPTION_TYPE, VOID_TYPE};
 use crate::validation::statement::helper::{
     get_literal_int_or_const_expr_value, is_literal_or_const_expr_value_zero,
 };
@@ -152,6 +152,7 @@ pub fn visit_statement<T: AnnotationMap>(
             // lowered copies of variable initializers are validated at their declaration
             if !statement.location.is_internal() {
                 validate_assignment(validator, &data.right, Some(&data.left), &statement.location, context);
+                validate_exception_code(validator, &data.left, &data.right, context);
             }
             validate_array_assignment(validator, context, statement);
         }
@@ -2908,6 +2909,31 @@ fn validate_throw_statement<T: AnnotationMap>(
             );
         }
         None => {}
+    }
+}
+
+/// Negative exception codes are reserved for errors that the compiler and the runtime raise.
+fn validate_exception_code<T: AnnotationMap>(
+    validator: &mut Validator,
+    left: &AstNode,
+    right: &AstNode,
+    context: &ValidationContext<T>,
+) {
+    let Some(StatementAnnotation::Variable { qualified_name, .. }) = context.annotations.get(left) else {
+        return;
+    };
+    if !qualified_name.eq_ignore_ascii_case(EXCEPTION_CODE_MEMBER) {
+        return;
+    }
+
+    if let Some(code) = get_literal_int_or_const_expr_value(right, context).filter(|it| *it < 0) {
+        validator.push_diagnostic(
+            Diagnostic::new(format!(
+                "Exception code {code} is reserved for compiler and runtime errors, use a code of 0 or more"
+            ))
+            .with_error_code("E171")
+            .with_location(right),
+        );
     }
 }
 

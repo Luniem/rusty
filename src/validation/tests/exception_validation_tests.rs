@@ -110,7 +110,7 @@ fn try_without_catch_or_finally_is_an_error() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E167]: TRY requires a CATCH or a FINALLY clause
       ┌─ <internal>:8:13
       │
@@ -168,7 +168,7 @@ fn rethrow_outside_of_catch_is_an_error() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E168]: THROW without an exception is only allowed in a CATCH clause
       ┌─ <internal>:3:13
       │
@@ -237,7 +237,7 @@ fn rethrow_in_a_catch_does_not_reach_into_a_called_action() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E168]: THROW without an exception is only allowed in a CATCH clause
       ┌─ <internal>:4:17
       │
@@ -280,7 +280,7 @@ fn thrown_values_must_be_of_type_exception() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E169]: Expected a value of type EXCEPTION, found DINT
        ┌─ <internal>:19:19
        │
@@ -332,7 +332,7 @@ fn catch_variables_must_be_writable_exceptions() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E169]: Expected a value of type EXCEPTION, found DINT
        ┌─ <internal>:19:35
        │
@@ -383,7 +383,7 @@ fn jumps_cannot_leave_a_try_statement_with_finally() {
         ",
     );
 
-    assert_snapshot!(diagnostics, @"
+    assert_snapshot!(diagnostics, @r"
     error[E170]: RETURN cannot leave a TRY statement with a FINALLY clause
       ┌─ <internal>:6:21
       │
@@ -451,4 +451,67 @@ fn jumps_inside_a_try_statement_with_finally_are_valid() {
     );
 
     assert_snapshot!(diagnostics, @"");
+}
+
+#[test]
+fn negative_exception_codes_are_reserved() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        VAR_GLOBAL CONSTANT
+            RESERVED : DINT := -3;
+        END_VAR
+
+        FUNCTION main : DINT
+        VAR
+            error : EXCEPTION := (nCode := -1);
+            errors : ARRAY[0..1] OF EXCEPTION;
+        END_VAR
+            error.nCode := -2;
+            errors[0].nCode := RESERVED;
+            THROW error;
+        END_FUNCTION
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"
+    warning[E171]: Exception code -1 is reserved for compiler and runtime errors, use a code of 0 or more
+      ┌─ <internal>:8:44
+      │
+    8 │             error : EXCEPTION := (nCode := -1);
+      │                                            ^^ Exception code -1 is reserved for compiler and runtime errors, use a code of 0 or more
+
+    warning[E171]: Exception code -2 is reserved for compiler and runtime errors, use a code of 0 or more
+       ┌─ <internal>:11:28
+       │
+    11 │             error.nCode := -2;
+       │                            ^^ Exception code -2 is reserved for compiler and runtime errors, use a code of 0 or more
+
+    warning[E171]: Exception code -3 is reserved for compiler and runtime errors, use a code of 0 or more
+       ┌─ <internal>:12:32
+       │
+    12 │             errors[0].nCode := RESERVED;
+       │                                ^^^^^^^^ Exception code -3 is reserved for compiler and runtime errors, use a code of 0 or more
+    ");
+}
+
+#[test]
+fn exception_codes_of_zero_or_more_and_runtime_codes_are_valid() {
+    let diagnostics = parse_and_validate_buffered(
+        "
+        FUNCTION main : DINT
+        VAR_INPUT code : DINT; END_VAR
+        VAR
+            error : EXCEPTION := (nCode := 1);
+            nCode : DINT;
+        END_VAR
+            error.nCode := 0;
+            error.nCode := code;
+            error.nCode := -code;
+            nCode := -1;
+            THROW error;
+        END_FUNCTION
+        ",
+    );
+
+    assert_snapshot!(diagnostics, @r"");
 }
